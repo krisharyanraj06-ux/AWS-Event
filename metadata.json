@@ -1,0 +1,6 @@
+{
+  "name": "AWS Student Builder Group",
+  "description": "Live event platform for AWS Student Builder Group featuring event schedule, live leaderboard, team directory, winner announcements, private suggestion box, and secure admin dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

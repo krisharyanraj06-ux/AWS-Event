@@ -1,0 +1,173 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #040406;
+  --color-surface: #0a0a0e;
+  --color-surface-elevated: #111116;
+  --color-banner-navy: #161e27;
+  --color-accent: #a855f7;
+  --color-accent-hover: #c084fc;
+  --color-accent-solid: #9333ea;
+  --color-cyan-accent: #38bdf8;
+}
+
+@layer base {
+  html {
+    background-color: #040406;
+    color: #f4f4f5;
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: #040406;
+    color: #f4f4f5;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button:not(:disabled),
+  a[href] {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid #a855f7;
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle architectural grid texture over pure dark black canvas with ambient purple depth */
+.hero-grid-bg {
+  background-color: #040406;
+  background-image:
+    radial-gradient(ellipse 70% 50% at 80% -10%, rgba(168, 85, 247, 0.14), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 10% 100%, rgba(56, 189, 248, 0.08), transparent 65%),
+    linear-gradient(to right, rgba(255, 255, 255, 0.032) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.032) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 56px 56px, 56px 56px;
+}
+
+/* Static frosted glass container on pure dark black */
+.glass-panel {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.04) 0%,
+    rgba(255, 255, 255, 0.018) 100%
+  );
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Interactive frosted glass card with elevated purple glassmorphism hover sheen */
+.glass-card {
+  position: relative;
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.036) 0%,
+    rgba(255, 255, 255, 0.014) 100%
+  );
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+  transition:
+    transform 190ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 190ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 190ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 190ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.glass-card:hover {
+  transform: translateY(-2px);
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.075) 0%,
+    rgba(168, 85, 247, 0.075) 55%,
+    rgba(255, 255, 255, 0.025) 100%
+  );
+  border-color: rgba(168, 85, 247, 0.42);
+  box-shadow:
+    0 20px 44px -22px rgba(0, 0, 0, 0.92),
+    0 0 32px -12px rgba(168, 85, 247, 0.32),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.16);
+}
+
+/* Compact glassmorphism hover for hero nav items & controls */
+.glass-nav-item {
+  background: rgba(255, 255, 255, 0.03);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+  transition:
+    transform 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 170ms ease;
+}
+
+.glass-nav-item:hover {
+  transform: translateY(-2px);
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.095) 0%,
+    rgba(168, 85, 247, 0.12) 100%
+  );
+  border-color: rgba(168, 85, 247, 0.5);
+  box-shadow:
+    0 12px 30px -14px rgba(0, 0, 0, 0.88),
+    0 0 24px -10px rgba(168, 85, 247, 0.38),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.18);
+}
+
+/* Subtle glass highlight on dark black scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #040406;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(168, 85, 247, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .glass-card:hover,
+  .glass-nav-item:hover {
+    transform: none;
+  }
+}

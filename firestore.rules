@@ -1,0 +1,523 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Hardened Primitives
+    // ---------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email == 'krisharyanraj06@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin()
+        || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidBoundedStringList(arr, maxItems, maxItemLen) {
+      return arr is list
+        && arr.size() <= maxItems
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= maxItemLen));
+    }
+
+    function isValidSafeUrl(val, maxLen) {
+      return val is string
+        && val.size() <= maxLen
+        && (
+          val == ''
+          || val.matches('^https://.*')
+          || val.matches('^/assets/.*')
+        );
+    }
+
+    // ---------------------------------------------------------
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // ---------------------------------------------------------
+    function isValidEventConfig(data) {
+      return data.keys().hasAll([
+          'title', 'headline', 'description', 'eventDate', 'venue',
+          'status', 'countdownEnabled', 'countdownTarget', 'winnersPublished', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'tagline', 'headline', 'description', 'eventDate', 'endDate',
+          'venue', 'venueDetails', 'status', 'countdownEnabled', 'countdownTarget',
+          'countdownLabel', 'winnersPublished', 'winnerAnnouncementDate', 'winnerIntro',
+          'highlights', 'contactEmail', 'contactPhone',
+          'socialGithub', 'socialLinkedin', 'socialDiscord', 'socialInstagram',
+          'updatedAt'
+        ])
+        && isValidString(data.title, 2, 140)
+        && (!('tagline' in data) || isValidString(data.tagline, 0, 200))
+        && isValidString(data.headline, 2, 160)
+        && isValidString(data.description, 0, 2000)
+        && isValidString(data.eventDate, 0, 60)
+        && (!('endDate' in data) || isValidString(data.endDate, 0, 60))
+        && isValidString(data.venue, 0, 200)
+        && (!('venueDetails' in data) || isValidString(data.venueDetails, 0, 300))
+        && data.status in ['upcoming', 'live', 'judging', 'completed']
+        && data.countdownEnabled is bool
+        && isValidString(data.countdownTarget, 0, 60)
+        && (!('countdownLabel' in data) || isValidString(data.countdownLabel, 0, 80))
+        && data.winnersPublished is bool
+        && (!('winnerAnnouncementDate' in data) || isValidString(data.winnerAnnouncementDate, 0, 60))
+        && (!('winnerIntro' in data) || isValidString(data.winnerIntro, 0, 600))
+        && (!('highlights' in data) || isValidBoundedStringList(data.highlights, 6, 220))
+        && (!('contactEmail' in data) || isValidString(data.contactEmail, 0, 120))
+        && (!('contactPhone' in data) || isValidString(data.contactPhone, 0, 40))
+        && (!('socialGithub' in data) || isValidSafeUrl(data.socialGithub, 300))
+        && (!('socialLinkedin' in data) || isValidSafeUrl(data.socialLinkedin, 300))
+        && (!('socialDiscord' in data) || isValidSafeUrl(data.socialDiscord, 300))
+        && (!('socialInstagram' in data) || isValidSafeUrl(data.socialInstagram, 300))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeam(data) {
+      return data.keys().hasAll([
+          'teamCode', 'name', 'track', 'leaderName', 'members',
+          'description', 'featured', 'published', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'teamCode', 'name', 'track', 'leaderName', 'members',
+          'description', 'projectTitle', 'logoUrl', 'featured', 'published',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.teamCode, 2, 24)
+        && data.teamCode.matches('^[A-Za-z0-9_\\-]+$')
+        && isValidString(data.name, 2, 100)
+        && isValidString(data.track, 2, 60)
+        && isValidString(data.leaderName, 2, 100)
+        && isValidBoundedStringList(data.members, 8, 100)
+        && isValidString(data.description, 0, 1000)
+        && (!('projectTitle' in data) || isValidString(data.projectTitle, 0, 140))
+        && (!('logoUrl' in data) || isValidSafeUrl(data.logoUrl, 500))
+        && data.featured is bool
+        && data.published is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll([
+          'teamId', 'teamCode', 'teamName', 'track', 'members',
+          'innovationScore', 'architectureScore', 'executionScore',
+          'bonusPoints', 'totalScore', 'lastDelta', 'trend', 'published', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'teamId', 'teamCode', 'teamName', 'track', 'members',
+          'innovationScore', 'architectureScore', 'executionScore',
+          'bonusPoints', 'totalScore', 'lastDelta', 'trend', 'published', 'updatedAt'
+        ])
+        && isValidId(data.teamId)
+        && isValidString(data.teamCode, 2, 24)
+        && isValidString(data.teamName, 2, 100)
+        && isValidString(data.track, 2, 60)
+        && isValidBoundedStringList(data.members, 8, 100)
+        && data.innovationScore is number && data.innovationScore >= 0 && data.innovationScore <= 1000
+        && data.architectureScore is number && data.architectureScore >= 0 && data.architectureScore <= 1000
+        && data.executionScore is number && data.executionScore >= 0 && data.executionScore <= 1000
+        && data.bonusPoints is number && data.bonusPoints >= 0 && data.bonusPoints <= 2000
+        && data.totalScore is number && data.totalScore >= 0 && data.totalScore <= 10000
+        && data.lastDelta is number && data.lastDelta >= -5000 && data.lastDelta <= 5000
+        && data.trend in ['up', 'down', 'steady']
+        && data.published is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWinner(data) {
+      return data.keys().hasAll([
+          'position', 'teamId', 'teamName', 'members',
+          'score', 'description', 'published', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'position', 'teamId', 'teamCode', 'teamName', 'projectTitle', 'track',
+          'members', 'score', 'prize', 'description', 'announcedDate',
+          'published', 'updatedAt'
+        ])
+        && data.position in [1, 2, 3]
+        && isValidId(data.teamId)
+        && (!('teamCode' in data) || isValidString(data.teamCode, 0, 24))
+        && isValidString(data.teamName, 2, 100)
+        && (!('projectTitle' in data) || isValidString(data.projectTitle, 0, 140))
+        && (!('track' in data) || isValidString(data.track, 0, 60))
+        && isValidBoundedStringList(data.members, 8, 100)
+        && data.score is number && data.score >= 0 && data.score <= 10000
+        && (!('prize' in data) || isValidString(data.prize, 0, 120))
+        && isValidString(data.description, 0, 1000)
+        && (!('announcedDate' in data) || isValidString(data.announcedDate, 0, 60))
+        && data.published is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSuggestion(data) {
+      return data.keys().hasAll([
+          'name', 'teamName', 'category', 'message', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'teamName', 'category', 'message', 'status', 'adminNotes', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.name, 0, 100)
+        && isValidString(data.teamName, 0, 100)
+        && data.category in [
+          'Event Experience',
+          'Workshops & Sessions',
+          'Judging & Leaderboard',
+          'Venue & Logistics',
+          'Technical Support',
+          'Other'
+        ]
+        && isValidString(data.message, 10, 1500)
+        && data.status in ['new', 'reviewed', 'archived']
+        && (!('adminNotes' in data) || isValidString(data.adminNotes, 0, 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidServiceActivity(data) {
+      return data.keys().hasAll([
+          'title', 'category', 'description', 'schedule', 'location',
+          'iconName', 'published', 'displayOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'category', 'description', 'schedule', 'location',
+          'speaker', 'iconName', 'imageUrl', 'capacity', 'published',
+          'displayOrder', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.title, 2, 120)
+        && data.category in [
+          'Workshop',
+          'Competition',
+          'Learning Session',
+          'Cloud Activity',
+          'Special Activity'
+        ]
+        && isValidString(data.description, 5, 1200)
+        && isValidString(data.schedule, 0, 100)
+        && isValidString(data.location, 0, 120)
+        && (!('speaker' in data) || isValidString(data.speaker, 0, 100))
+        && isValidString(data.iconName, 1, 40)
+        && (!('imageUrl' in data) || isValidSafeUrl(data.imageUrl, 500))
+        && (!('capacity' in data) || isValidString(data.capacity, 0, 40))
+        && data.published is bool
+        && data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll([
+          'title', 'body', 'category', 'pinned', 'published', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'body', 'category', 'pinned', 'published', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.title, 2, 140)
+        && isValidString(data.body, 5, 1200)
+        && data.category in ['General', 'Schedule', 'Judging', 'Challenge', 'Urgent']
+        && data.pinned is bool
+        && data.published is bool
+        && isValidString(data.authorName, 1, 80)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'photoUrl', 'title', 'role', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isValidString(data.displayName, 0, 100)
+        && isValidString(data.email, 3, 160)
+        && (!('photoUrl' in data) || isValidSafeUrl(data.photoUrl, 500))
+        && (!('title' in data) || isValidString(data.title, 0, 100))
+        && data.role in ['participant', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminGrant(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'grantedBy', 'createdAt'])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isValidString(data.email, 3, 160)
+        && isValidString(data.displayName, 0, 100)
+        && isValidString(data.grantedBy, 3, 160)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['action', 'entityType', 'entityTitle', 'actorEmail', 'createdAt'])
+        && data.keys().hasOnly(['action', 'entityType', 'entityTitle', 'actorEmail', 'createdAt'])
+        && isValidString(data.action, 2, 80)
+        && isValidString(data.entityType, 2, 40)
+        && isValidString(data.entityTitle, 1, 140)
+        && isValidString(data.actorEmail, 3, 160)
+        && data.createdAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Collection Rules
+    // ---------------------------------------------------------
+
+    // Public event configuration (singleton doc: /events/main)
+    match /events/{eventId} {
+      allow get: if isValidId(eventId);
+      allow list: if resource.data.status in ['upcoming', 'live', 'judging', 'completed'];
+      allow create: if isVerifiedUser()
+        && isValidId(eventId)
+        && isValidEventConfig(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidEventConfig(incoming())
+        && isVerifiedUser()
+        && isValidId(eventId)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'tagline', 'headline', 'description', 'eventDate', 'endDate',
+          'venue', 'venueDetails', 'status', 'countdownEnabled', 'countdownTarget',
+          'countdownLabel', 'winnersPublished', 'winnerAnnouncementDate', 'winnerIntro',
+          'highlights', 'contactEmail', 'contactPhone',
+          'socialGithub', 'socialLinkedin', 'socialDiscord', 'socialInstagram',
+          'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(eventId) && isAdmin();
+    }
+
+    // Participating teams
+    match /teams/{teamId} {
+      allow get: if isValidId(teamId) && (existing().published == true || isAdmin());
+      allow list: if resource.data.published == true || isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(teamId)
+        && isValidTeam(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidTeam(incoming())
+        && isVerifiedUser()
+        && isValidId(teamId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'teamCode', 'name', 'track', 'leaderName', 'members',
+          'description', 'projectTitle', 'logoUrl', 'featured', 'published', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(teamId) && isAdmin();
+    }
+
+    // Real-time leaderboard scores (atomically synced with parent team)
+    match /leaderboard/{teamId} {
+      allow get: if isValidId(teamId) && (existing().published == true || isAdmin());
+      allow list: if resource.data.published == true || isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(teamId)
+        && incoming().teamId == teamId
+        && isValidLeaderboardEntry(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && existsAfter(/databases/$(database)/documents/teams/$(teamId));
+      allow update: if isValidLeaderboardEntry(incoming())
+        && isVerifiedUser()
+        && isValidId(teamId)
+        && incoming().teamId == existing().teamId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'teamCode', 'teamName', 'track', 'members',
+          'innovationScore', 'architectureScore', 'executionScore',
+          'bonusPoints', 'totalScore', 'lastDelta', 'trend', 'published', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(teamId) && isAdmin();
+    }
+
+    // Podium winner announcements (first, second, third)
+    match /winners/{winnerId} {
+      allow get: if isValidId(winnerId) && (existing().published == true || isAdmin());
+      allow list: if resource.data.published == true || isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(winnerId)
+        && isValidWinner(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && existsAfter(/databases/$(database)/documents/teams/$(incoming().teamId));
+      allow update: if isValidWinner(incoming())
+        && isVerifiedUser()
+        && isValidId(winnerId)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'position', 'teamId', 'teamCode', 'teamName', 'projectTitle', 'track',
+          'members', 'score', 'prize', 'description', 'announcedDate',
+          'published', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(winnerId) && isAdmin();
+    }
+
+    // Private participant suggestions (write-only for public; read/manage strictly for admins)
+    match /suggestions/{suggestionId} {
+      allow get: if isValidId(suggestionId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(suggestionId)
+        && isValidSuggestion(incoming())
+        && incoming().status == 'new'
+        && (!('adminNotes' in incoming()) || incoming().adminNotes == '')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidSuggestion(incoming())
+        && isVerifiedUser()
+        && isValidId(suggestionId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().message == existing().message
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'updatedAt'])
+        && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(suggestionId) && isAdmin();
+    }
+
+    // Event services / activities / workshops
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId) && (existing().published == true || isAdmin());
+      allow list: if resource.data.published == true || isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(serviceId)
+        && isValidServiceActivity(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidServiceActivity(incoming())
+        && isVerifiedUser()
+        && isValidId(serviceId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'description', 'schedule', 'location',
+          'speaker', 'iconName', 'imageUrl', 'capacity', 'published',
+          'displayOrder', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(serviceId) && isAdmin();
+    }
+
+    // Live announcements
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && (existing().published == true || isAdmin());
+      allow list: if resource.data.published == true || isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidAnnouncement(incoming())
+        && isVerifiedUser()
+        && isValidId(announcementId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'body', 'category', 'pinned', 'published', 'authorName', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(announcementId) && isAdmin();
+    }
+
+    // Private user profiles (PII isolated; no self-assigned admin role)
+    match /profiles/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && incoming().role == 'participant')
+          || isAdmin()
+        );
+      allow update: if isValidProfile(incoming(), userId)
+        && isVerifiedUser()
+        && isValidId(userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'title', 'updatedAt'])
+          )
+          || (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'title', 'role', 'email', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(userId) && isAdmin();
+    }
+
+    // Trusted admin grants
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidAdminGrant(incoming(), userId)
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(userId) && isAdmin();
+    }
+
+    // Admin audit activity logs
+    match /activity_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidActivityLog(incoming())
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update, delete: if false;
+    }
+  }
+}

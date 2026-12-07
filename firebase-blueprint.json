@@ -1,0 +1,298 @@
+{
+  "entities": {
+    "EventConfig": {
+      "title": "EventConfig",
+      "description": "Primary event metadata, homepage copy, countdown configuration, winner announcement toggle, and contact/social links.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "headline": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "eventDate": { "type": "string", "maxLength": 60 },
+        "endDate": { "type": "string", "maxLength": 60 },
+        "venue": { "type": "string", "maxLength": 200 },
+        "venueDetails": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["upcoming", "live", "judging", "completed"] },
+        "countdownEnabled": { "type": "boolean" },
+        "countdownTarget": { "type": "string", "maxLength": 60 },
+        "countdownLabel": { "type": "string", "maxLength": 80 },
+        "winnersPublished": { "type": "boolean" },
+        "winnerAnnouncementDate": { "type": "string", "maxLength": 60 },
+        "winnerIntro": { "type": "string", "maxLength": 600 },
+        "highlights": { "type": "array", "description": "Up to 6 pipe-delimited highlight entries: metric||label||detail" },
+        "contactEmail": { "type": "string", "maxLength": 120 },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "socialGithub": { "type": "string", "maxLength": 300 },
+        "socialLinkedin": { "type": "string", "maxLength": 300 },
+        "socialDiscord": { "type": "string", "maxLength": 300 },
+        "socialInstagram": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "headline",
+        "description",
+        "eventDate",
+        "venue",
+        "status",
+        "countdownEnabled",
+        "countdownTarget",
+        "winnersPublished",
+        "updatedAt"
+      ]
+    },
+    "Team": {
+      "title": "Team",
+      "description": "Participating student team in the AWS Student Builder Group event.",
+      "type": "object",
+      "properties": {
+        "teamCode": { "type": "string", "minLength": 2, "maxLength": 24, "pattern": "^[A-Za-z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "track": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "leaderName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "members": { "type": "array", "description": "Bounded list of up to 8 team member names." },
+        "description": { "type": "string", "maxLength": 1000 },
+        "projectTitle": { "type": "string", "maxLength": 140 },
+        "logoUrl": { "type": "string", "maxLength": 500 },
+        "featured": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "teamCode",
+        "name",
+        "track",
+        "leaderName",
+        "members",
+        "description",
+        "featured",
+        "published",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Live score breakdown and ranking state for a participating team.",
+      "type": "object",
+      "properties": {
+        "teamId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teamCode": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "teamName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "track": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "members": { "type": "array", "description": "Bounded list of up to 8 team member names." },
+        "innovationScore": { "type": "number" },
+        "architectureScore": { "type": "number" },
+        "executionScore": { "type": "number" },
+        "bonusPoints": { "type": "number" },
+        "totalScore": { "type": "number" },
+        "lastDelta": { "type": "number" },
+        "trend": { "type": "string", "enum": ["up", "down", "steady"] },
+        "published": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "teamId",
+        "teamCode",
+        "teamName",
+        "track",
+        "members",
+        "innovationScore",
+        "architectureScore",
+        "executionScore",
+        "bonusPoints",
+        "totalScore",
+        "lastDelta",
+        "trend",
+        "published",
+        "updatedAt"
+      ]
+    },
+    "Winner": {
+      "title": "Winner",
+      "description": "Official podium winner record for 1st, 2nd, or 3rd place.",
+      "type": "object",
+      "properties": {
+        "position": { "type": "number", "enum": [1, 2, 3] },
+        "teamId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teamCode": { "type": "string", "maxLength": 24 },
+        "teamName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "projectTitle": { "type": "string", "maxLength": 140 },
+        "track": { "type": "string", "maxLength": 60 },
+        "members": { "type": "array", "description": "Bounded list of up to 8 winner member names." },
+        "score": { "type": "number" },
+        "prize": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "announcedDate": { "type": "string", "maxLength": 60 },
+        "published": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "position",
+        "teamId",
+        "teamName",
+        "members",
+        "score",
+        "description",
+        "published",
+        "updatedAt"
+      ]
+    },
+    "Suggestion": {
+      "title": "Suggestion",
+      "description": "Private participant suggestion or feedback submission. Readable only by authorized admins.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "teamName": { "type": "string", "maxLength": 100 },
+        "category": {
+          "type": "string",
+          "enum": ["Event Experience", "Workshops & Sessions", "Judging & Leaderboard", "Venue & Logistics", "Technical Support", "Other"]
+        },
+        "message": { "type": "string", "minLength": 10, "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["new", "reviewed", "archived"] },
+        "adminNotes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "teamName", "category", "message", "status", "createdAt", "updatedAt"]
+    },
+    "ServiceActivity": {
+      "title": "ServiceActivity",
+      "description": "Event workshop, competition, learning session, or cloud activity.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": {
+          "type": "string",
+          "enum": ["Workshop", "Competition", "Learning Session", "Cloud Activity", "Special Activity"]
+        },
+        "description": { "type": "string", "minLength": 5, "maxLength": 1200 },
+        "schedule": { "type": "string", "maxLength": 100 },
+        "location": { "type": "string", "maxLength": 120 },
+        "speaker": { "type": "string", "maxLength": 100 },
+        "iconName": { "type": "string", "maxLength": 40 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "capacity": { "type": "string", "maxLength": 40 },
+        "published": { "type": "boolean" },
+        "displayOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "category",
+        "description",
+        "schedule",
+        "location",
+        "iconName",
+        "published",
+        "displayOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Live public announcement broadcast on the homepage and feed.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "body": { "type": "string", "minLength": 5, "maxLength": 1200 },
+        "category": { "type": "string", "enum": ["General", "Schedule", "Judging", "Challenge", "Urgent"] },
+        "pinned": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "authorName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "category", "pinned", "published", "authorName", "createdAt", "updatedAt"]
+    },
+    "Profile": {
+      "title": "Profile",
+      "description": "Private user/admin profile isolated to the owning user or authorized admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "title": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["participant", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Trusted administrator grant document keyed by Firebase UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "grantedBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "grantedBy", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Admin dashboard audit entry tracking recent management actions.",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "maxLength": 80 },
+        "entityType": { "type": "string", "maxLength": 40 },
+        "entityTitle": { "type": "string", "maxLength": 140 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["action", "entityType", "entityTitle", "actorEmail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/EventConfig" },
+      "description": "Event configuration and homepage content documents (primary ID: main)."
+    },
+    "/teams/{teamId}": {
+      "schema": { "$ref": "#/entities/Team" },
+      "description": "Participating student teams."
+    },
+    "/leaderboard/{teamId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Real-time team score documents synced to the public leaderboard."
+    },
+    "/winners/{winnerId}": {
+      "schema": { "$ref": "#/entities/Winner" },
+      "description": "Podium winner entries (first, second, third)."
+    },
+    "/suggestions/{suggestionId}": {
+      "schema": { "$ref": "#/entities/Suggestion" },
+      "description": "Private participant feedback submissions (write-only for public, full access for admins)."
+    },
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/ServiceActivity" },
+      "description": "Event workshops, technical competitions, and learning sessions."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Live event announcements."
+    },
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/Profile" },
+      "description": "Private user profiles isolated to owner or admin."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Authoritative list of administrator accounts."
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Admin-only audit log of recent dashboard actions."
+    }
+  }
+}
