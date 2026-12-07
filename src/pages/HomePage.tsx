@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'motion/react';
 import {
@@ -72,9 +73,6 @@ export function HomePage() {
     services,
     announcements,
     winners,
-    hasLiveDatabaseData,
-    isShowingSampleData,
-    setShowSampleWhenEmpty,
     loading,
   } = useEventData();
 
@@ -101,28 +99,75 @@ export function HomePage() {
     { label: 'Feedback', href: '#event-feedback', isAnchor: true, icon: Star },
   ] as const;
 
+  const heroNavRef = useRef<HTMLElement | null>(null);
+  const [showPinnedNav, setShowPinnedNav] = useState(false);
+
+  useEffect(() => {
+    const updatePinned = () => {
+      const el = heroNavRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      setShowPinnedNav(rect.bottom <= 64);
+    };
+    updatePinned();
+    window.addEventListener('scroll', updatePinned, { passive: true });
+    window.addEventListener('resize', updatePinned, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', updatePinned);
+      window.removeEventListener('resize', updatePinned);
+    };
+  }, []);
+
   return (
     <div className="bg-[#040406] text-zinc-100">
-      {/* Subtle transparent demo-data strip when Supabase has no admin-seeded rows yet */}
-      {!loading && !hasLiveDatabaseData && (
-        <div className="border-b border-white/[0.08] bg-[#08080c]">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6 lg:px-8 text-xs text-zinc-400">
-            <p>
-              {isShowingSampleData
-                ? 'Showing sample event content for preview. Administrators can load or replace all records from the Admin Portal.'
-                : 'Viewing the live database (no event records published yet).'}
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowSampleWhenEmpty(!isShowingSampleData)}
-              className="font-medium text-[#A855F7] hover:text-[#C084FC] transition-colors whitespace-nowrap shrink-0"
-            >
-              {isShowingSampleData ? 'Show empty live state' : 'Preview sample data'}
-            </button>
+      {/* Persistent compact Event Navigation bar pinned below top Navbar when scrolled past banner */}
+      <nav
+        aria-label="Pinned event navigation"
+        aria-hidden={!showPinnedNav}
+        className={`fixed top-16 inset-x-0 z-30 border-b border-white/[0.1] bg-[#040406]/90 backdrop-blur-xl shadow-[0_14px_32px_-18px_rgba(0,0,0,0.95)] transition-all duration-200 ${
+          showPinnedNav
+            ? 'translate-y-0 opacity-100 pointer-events-auto'
+            : '-translate-y-2 opacity-0 pointer-events-none'
+        }`}
+      >
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-1.5 lg:py-2">
+          <div className="flex lg:grid lg:grid-cols-8 items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {heroNavItems.map(({ label, href, isAnchor, icon: Icon }) => {
+              const itemClasses =
+                'glass-nav-item group inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-3 lg:px-2 text-xs font-medium text-zinc-200 hover:text-white whitespace-nowrap shrink-0';
+              const inner = (
+                <>
+                  <Icon
+                    className="h-3.5 w-3.5 text-zinc-400 group-hover:text-[#A855F7] transition-colors shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{label}</span>
+                </>
+              );
+
+              return isAnchor ? (
+                <a
+                  key={`pinned-${label}`}
+                  href={href}
+                  tabIndex={showPinnedNav ? 0 : -1}
+                  className={itemClasses}
+                >
+                  {inner}
+                </a>
+              ) : (
+                <Link
+                  key={`pinned-${label}`}
+                  to={href}
+                  tabIndex={showPinnedNav ? 0 : -1}
+                  className={itemClasses}
+                >
+                  {inner}
+                </Link>
+              );
+            })}
           </div>
         </div>
-      )}
-
+      </nav>
       {/* Hero Section with Full Navigation Dock */}
       <section className="relative overflow-hidden border-b border-white/[0.08] hero-grid-bg">
         {/* Soft atmospheric light pools for genuine dark glass refraction */}
@@ -141,7 +186,7 @@ export function HomePage() {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
-            className="mb-6 overflow-hidden rounded-xl border border-white/[0.1] bg-[#161E27] shadow-[0_18px_45px_-28px_rgba(0,0,0,0.95)] transition-colors duration-200 hover:border-[#A855F7]/30"
+            className="mb-5 overflow-hidden rounded-xl border border-white/[0.1] bg-[#161E27] shadow-[0_18px_45px_-28px_rgba(0,0,0,0.95)] transition-colors duration-200 hover:border-[#A855F7]/30"
           >
             <img
               src={BRAND_ASSETS.banner}
@@ -151,12 +196,60 @@ export function HomePage() {
             />
           </motion.div>
 
+          {/* Embedded Hero Navigation Dock — Direct Glassmorphism Access right after Banner */}
+          <motion.nav
+            ref={heroNavRef}
+            aria-label="Hero quick navigation"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+            className="mb-8 pb-6 border-b border-white/[0.08]"
+          >
+            <div className="mb-3 flex items-center justify-between gap-3 text-xs text-zinc-400">
+              <span className="inline-flex items-center gap-1.5 font-medium text-zinc-300">
+                <Compass className="h-3.5 w-3.5 text-[#A855F7]" aria-hidden="true" />
+                Event Navigation
+              </span>
+              <span className="hidden sm:inline text-zinc-500">
+                Jump directly to any section or live portal page
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+              {heroNavItems.map(({ label, href, isAnchor, icon: Icon }) => {
+                const tileClasses =
+                  'glass-nav-item group flex flex-col items-center justify-center gap-2 rounded-xl px-2.5 py-3 text-center text-zinc-200 hover:text-white';
+                const inner = (
+                  <>
+                    <Icon
+                      className="h-4 w-4 text-zinc-400 group-hover:text-[#A855F7] transition-colors shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="text-xs font-medium whitespace-nowrap leading-none">
+                      {label}
+                    </span>
+                  </>
+                );
+
+                return isAnchor ? (
+                  <a key={label} href={href} className={tileClasses}>
+                    {inner}
+                  </a>
+                ) : (
+                  <Link key={label} to={href} className={tileClasses}>
+                    {inner}
+                  </Link>
+                );
+              })}
+            </div>
+          </motion.nav>
+
           <div className="grid gap-8 lg:grid-cols-12 lg:items-end">
             {/* Primary proposition */}
             <motion.div
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.44, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+              transition={{ duration: 0.44, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
               className="lg:col-span-7 space-y-5"
             >
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-zinc-300">
@@ -226,7 +319,7 @@ export function HomePage() {
             <motion.div
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.44, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+              transition={{ duration: 0.44, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
               className="lg:col-span-5 space-y-3"
             >
               <CountdownTimer
@@ -242,53 +335,6 @@ export function HomePage() {
               )}
             </motion.div>
           </div>
-
-          {/* Embedded Hero Navigation Dock — Direct Glassmorphism Access to Every Page & Section */}
-          <motion.nav
-            aria-label="Hero quick navigation"
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
-            className="mt-8 pt-6 border-t border-white/[0.08]"
-          >
-            <div className="mb-3 flex items-center justify-between gap-3 text-xs text-zinc-400">
-              <span className="inline-flex items-center gap-1.5 font-medium text-zinc-300">
-                <Compass className="h-3.5 w-3.5 text-[#A855F7]" aria-hidden="true" />
-                Event Navigation
-              </span>
-              <span className="hidden sm:inline text-zinc-500">
-                Jump directly to any section or live portal page
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
-              {heroNavItems.map(({ label, href, isAnchor, icon: Icon }) => {
-                const tileClasses =
-                  'glass-nav-item group flex flex-col items-center justify-center gap-2 rounded-xl px-2.5 py-3 text-center text-zinc-200 hover:text-white';
-                const inner = (
-                  <>
-                    <Icon
-                      className="h-4 w-4 text-zinc-400 group-hover:text-[#A855F7] transition-colors shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className="text-xs font-medium whitespace-nowrap leading-none">
-                      {label}
-                    </span>
-                  </>
-                );
-
-                return isAnchor ? (
-                  <a key={label} href={href} className={tileClasses}>
-                    {inner}
-                  </a>
-                ) : (
-                  <Link key={label} to={href} className={tileClasses}>
-                    {inner}
-                  </Link>
-                );
-              })}
-            </div>
-          </motion.nav>
         </div>
       </section>
 
@@ -323,7 +369,7 @@ export function HomePage() {
       {/* Section: PromptPixel 2.0 Event Overview (Rounds & Format) */}
       <section
         id="event-overview"
-        className="relative overflow-hidden py-16 lg:py-20 border-b border-white/[0.08] scroll-mt-16"
+        className="relative overflow-hidden py-16 lg:py-20 border-b border-white/[0.08] scroll-mt-32"
       >
         <div
           aria-hidden="true"
@@ -407,7 +453,7 @@ export function HomePage() {
       {/* Section: Complete Event Details (Day 1 & Day 2 Editorial Recap) */}
       <section
         id="event-details"
-        className="relative overflow-hidden py-16 lg:py-20 border-b border-white/[0.08] bg-[#060609] scroll-mt-16"
+        className="relative overflow-hidden py-16 lg:py-20 border-b border-white/[0.08] bg-[#060609] scroll-mt-32"
       >
         <div
           aria-hidden="true"

@@ -147,7 +147,7 @@ export function FeedbackFormSection({
       className={
         standalone
           ? 'mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-12 lg:py-16'
-          : 'relative overflow-hidden py-16 lg:py-20 border-b border-white/[0.08] bg-[#040406] scroll-mt-16'
+          : 'relative overflow-hidden py-16 lg:py-20 border-b border-white/[0.08] bg-[#040406] scroll-mt-32'
       }
     >
       {!standalone && (

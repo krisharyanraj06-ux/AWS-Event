@@ -37,7 +37,7 @@ export function Navbar({ floatingOnHero = false }: NavbarProps) {
       : 'border-b border-white/[0.08] bg-[#040406]/85 backdrop-blur-xl';
 
   return (
-    <header className={`sticky top-0 z-40 transition-colors duration-200 ${headerTone}`}>
+    <header className={`fixed top-0 inset-x-0 z-40 transition-colors duration-200 ${headerTone}`}>
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
         {/* Zone 1: Single-line Brand wordmark with uploaded logo */}
         <Link
@@ -131,6 +131,18 @@ export function Navbar({ floatingOnHero = false }: NavbarProps) {
                 {item.label}
               </NavLink>
             ))}
+            <NavLink
+              to="/feedback"
+              className={({ isActive }) =>
+                `rounded-lg px-3 py-3 text-sm font-medium transition-colors ${
+                  isActive
+                    ? 'bg-purple-500/15 text-[#C084FC]'
+                    : 'text-zinc-200 hover:bg-white/[0.06] hover:text-white'
+                }`
+              }
+            >
+              Event Feedback
+            </NavLink>
           </div>
         </nav>
       )}

@@ -28,7 +28,7 @@
     min-height: 100vh;
     background-color: #040406;
     color: #f4f4f5;
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   h1, h2, h3, h4 {
@@ -49,6 +49,15 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Subtle architectural grid texture over pure dark black canvas with ambient purple depth */

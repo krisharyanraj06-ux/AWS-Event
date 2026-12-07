@@ -9,7 +9,7 @@ export function PublicLayout() {
   return (
     <div className="min-h-screen flex flex-col bg-[#040406] text-zinc-100">
       <Navbar floatingOnHero={isHome} />
-      <main className="flex-1">
+      <main className="flex-1 pt-16">
         <Outlet />
       </main>
       <Footer />
