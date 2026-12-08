@@ -149,7 +149,7 @@ export const SAMPLE_TEAMS: Team[] = [
 ];
 
 // Qualifier encoding stored in numeric rubric columns:
-// 2 = Qualified, 1 = Not Qualified (Eliminated), 0 = Pending
+// 0 = Pending, 1 = Eliminated, 2 = Qualified, 3 = In Progress, 4 = Finalist
 export const SAMPLE_LEADERBOARD: LeaderboardEntry[] = [
   {
     id: 'team_nimbus_pulse',
@@ -160,9 +160,14 @@ export const SAMPLE_LEADERBOARD: LeaderboardEntry[] = [
     members: ['Ananya Verma', 'Rohan Kulkarni', 'Maya Lin', 'Devon Brooks'],
     innovationScore: 2, // Round 1: Prompt-post (Qualified)
     architectureScore: 2, // Round 2: Hack-the-logo (Qualified)
-    executionScore: 2, // Round 3: Web Command (Qualified)
+    executionScore: 4, // Round 3: Web Command (Finalist)
     bonusPoints: 0,
-    totalScore: 6,
+    totalScore: 8,
+    numericScore: 294,
+    manualRank: null,
+    manualOverride: false,
+    currentRound: 3,
+    competitionStatus: 'finalist',
     lastDelta: 2,
     trend: 'up',
     published: true,
@@ -177,9 +182,14 @@ export const SAMPLE_LEADERBOARD: LeaderboardEntry[] = [
     members: ['Daniel Okafor', 'Priya Nair', 'Lucas Meyer'],
     innovationScore: 2,
     architectureScore: 2,
-    executionScore: 2,
+    executionScore: 4,
     bonusPoints: 0,
-    totalScore: 6,
+    totalScore: 8,
+    numericScore: 286,
+    manualRank: null,
+    manualOverride: false,
+    currentRound: 3,
+    competitionStatus: 'finalist',
     lastDelta: 2,
     trend: 'up',
     published: true,
@@ -197,6 +207,11 @@ export const SAMPLE_LEADERBOARD: LeaderboardEntry[] = [
     executionScore: 2,
     bonusPoints: 0,
     totalScore: 6,
+    numericScore: 279,
+    manualRank: null,
+    manualOverride: false,
+    currentRound: 3,
+    competitionStatus: 'finalist',
     lastDelta: 2,
     trend: 'up',
     published: true,
@@ -211,9 +226,14 @@ export const SAMPLE_LEADERBOARD: LeaderboardEntry[] = [
     members: ['Kabir Sharma', 'Claire Bennett', 'Owen Park'],
     innovationScore: 2,
     architectureScore: 2,
-    executionScore: 0, // Awaiting Round 3 evaluation
+    executionScore: 3, // In Progress in Round 3 Grand Finale
     bonusPoints: 0,
-    totalScore: 4,
+    totalScore: 7,
+    numericScore: 215,
+    manualRank: null,
+    manualOverride: false,
+    currentRound: 3,
+    competitionStatus: 'in_progress',
     lastDelta: 2,
     trend: 'up',
     published: true,
@@ -231,6 +251,11 @@ export const SAMPLE_LEADERBOARD: LeaderboardEntry[] = [
     executionScore: 0,
     bonusPoints: 0,
     totalScore: 3,
+    numericScore: 162,
+    manualRank: null,
+    manualOverride: false,
+    currentRound: 2,
+    competitionStatus: 'eliminated',
     lastDelta: 0,
     trend: 'steady',
     published: true,
@@ -244,10 +269,15 @@ export const SAMPLE_LEADERBOARD: LeaderboardEntry[] = [
     track: 'Data Engineering',
     members: ['Arjun Menon', 'Chloe Kim', 'Mateo Silva'],
     innovationScore: 2,
-    architectureScore: 0, // Awaiting Round 2 evaluation
+    architectureScore: 0, // Qualified to Round 2
     executionScore: 0,
     bonusPoints: 0,
     totalScore: 2,
+    numericScore: 148,
+    manualRank: null,
+    manualOverride: false,
+    currentRound: 2,
+    competitionStatus: 'qualified',
     lastDelta: 2,
     trend: 'up',
     published: true,

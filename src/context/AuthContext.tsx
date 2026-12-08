@@ -14,7 +14,8 @@ import {
   isSupabaseConfigured,
   supabase,
 } from '../lib/supabase';
-import { BOOTSTRAP_ADMIN_EMAIL, type UserProfile } from '../types';
+import { verifyServerAdminAccess } from '../services/supabaseService';
+import type { UserProfile } from '../types';
 import { sanitizeUrl } from '../utils/url';
 
 export interface AuthUser {
@@ -29,16 +30,12 @@ interface AuthContextValue {
   user: AuthUser | null;
   profile: UserProfile | null;
   isAdmin: boolean;
+  adminSlot: 1 | 2 | 3 | null;
   authReady: boolean;
   authBusy: boolean;
   authError: string | null;
   schemaMissing: boolean;
   signInWithEmail: (email: string, password: string) => Promise<void>;
-  signUpWithEmail: (
-    email: string,
-    password: string,
-    fullName: string
-  ) => Promise<{ needsEmailConfirmation: boolean }>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   clearAuthError: () => void;
@@ -66,6 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [adminSlot, setAdminSlot] = useState<1 | 2 | 3 | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -76,6 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
       setProfile(null);
       setIsAdmin(false);
+      setAdminSlot(null);
       setAuthReady(true);
       return;
     }
@@ -83,90 +82,64 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const normalized = normalizeUser(sbUser);
     setUser(normalized);
 
-    const isBootstrapOwner =
-      normalized.emailConfirmed &&
-      normalized.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
-
     try {
-      const { data: row, error } = await supabase
+      // Authoritative server-side verification against Supabase PostgreSQL (3-slot allowlist RPC / RLS)
+      const verification = await verifyServerAdminAccess();
+      const verifiedAdmin = verification.isAdmin && normalized.emailConfirmed;
+
+      const { data: row, error: profileErr } = await supabase
         .from('profiles')
         .select('*')
         .eq('id', sbUser.id)
         .maybeSingle();
 
-      if (error) {
-        if (isSchemaMissingError(error)) {
-          setSchemaMissing(true);
-        }
-        setIsAdmin(isBootstrapOwner);
-        setProfile({
-          uid: normalized.uid,
-          displayName: normalized.displayName,
-          email: normalized.email,
-          photoUrl: normalized.photoUrl,
-          title: isBootstrapOwner ? 'Event Administrator' : 'Participant',
-          role: isBootstrapOwner ? 'admin' : 'participant',
-        });
-        return;
+      if (profileErr && isSchemaMissingError(profileErr)) {
+        setSchemaMissing(true);
+      } else {
+        setSchemaMissing(false);
       }
 
-      setSchemaMissing(false);
+      // Never trust client-side email checks alone if the server did not authorize this session.
+      const finalAdmin =
+        verification.source === 'rpc'
+          ? verifiedAdmin
+          : verifiedAdmin || (normalized.emailConfirmed && row?.role === 'admin');
+
+      setIsAdmin(finalAdmin);
+      setAdminSlot(finalAdmin ? verification.slot : null);
 
       if (row) {
-        const dbRole = row.role === 'admin' ? 'admin' : 'participant';
-        const adminFlag = isBootstrapOwner || dbRole === 'admin';
-        setIsAdmin(adminFlag);
         setProfile({
           uid: normalized.uid,
           displayName: String(row.display_name || normalized.displayName),
           email: String(row.email || normalized.email),
           photoUrl: sanitizeUrl(String(row.photo_url || normalized.photoUrl)),
-          title: String(row.title || (adminFlag ? 'Event Administrator' : 'Participant')),
-          role: adminFlag ? 'admin' : 'participant',
+          title: String(row.title || (finalAdmin ? 'Event Administrator' : 'Participant')),
+          role: finalAdmin ? 'admin' : 'participant',
           createdAt: row.created_at ? new Date(String(row.created_at)) : null,
           updatedAt: row.updated_at ? new Date(String(row.updated_at)) : null,
         });
-
-        // If owner signed up before bootstrap trigger promoted them, sync profile role
-        if (isBootstrapOwner && dbRole !== 'admin') {
-          void supabase
-            .from('profiles')
-            .update({ role: 'admin', title: 'Event Administrator' })
-            .eq('id', sbUser.id);
-        }
       } else {
-        // Attempt to insert initial profile row (RLS enforces participant unless is_admin())
-        const initialRole = isBootstrapOwner ? 'admin' : 'participant';
-        const initialTitle = isBootstrapOwner ? 'Event Administrator' : 'Participant';
-        await supabase.from('profiles').insert({
-          id: normalized.uid,
-          email: normalized.email.slice(0, 160),
-          display_name: normalized.displayName.slice(0, 100),
-          photo_url: normalized.photoUrl.slice(0, 500),
-          title: initialTitle,
-          role: initialRole,
-        });
-        setIsAdmin(isBootstrapOwner);
         setProfile({
           uid: normalized.uid,
-          displayName: normalized.displayName,
+          displayName: verification.displayName || normalized.displayName,
           email: normalized.email,
           photoUrl: normalized.photoUrl,
-          title: initialTitle,
-          role: initialRole,
-          createdAt: new Date(),
-          updatedAt: new Date(),
+          title: finalAdmin ? 'Event Administrator' : 'Participant',
+          role: finalAdmin ? 'admin' : 'participant',
         });
       }
     } catch {
-      setIsAdmin(isBootstrapOwner);
+      // Fail closed: never grant admin access when server verification fails
+      setIsAdmin(false);
+      setAdminSlot(null);
       setProfile({
         uid: normalized.uid,
         displayName: normalized.displayName,
         email: normalized.email,
         photoUrl: normalized.photoUrl,
-        title: isBootstrapOwner ? 'Event Administrator' : 'Participant',
-        role: isBootstrapOwner ? 'admin' : 'participant',
+        title: 'Participant',
+        role: 'participant',
       });
     } finally {
       setAuthReady(true);
@@ -223,42 +196,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [syncUserState]
   );
 
-  const signUpWithEmail = useCallback(
-    async (
-      email: string,
-      password: string,
-      fullName: string
-    ): Promise<{ needsEmailConfirmation: boolean }> => {
-      assertSupabaseConfigured();
-      setAuthBusy(true);
-      setAuthError(null);
-      try {
-        const { data, error } = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-          options: {
-            data: {
-              full_name: fullName.trim().slice(0, 100),
-            },
-          },
-        });
-        if (error) throw error;
-        if (data.session?.user) {
-          await syncUserState(data.session.user);
-          return { needsEmailConfirmation: false };
-        }
-        return { needsEmailConfirmation: true };
-      } catch (err) {
-        const msg = extractFriendlyErrorMessage(err, 'Could not create account.');
-        setAuthError(msg);
-        throw err;
-      } finally {
-        setAuthBusy(false);
-      }
-    },
-    [syncUserState]
-  );
-
   const signOut = useCallback(async () => {
     setAuthBusy(true);
     setAuthError(null);
@@ -267,6 +204,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
       setProfile(null);
       setIsAdmin(false);
+      setAdminSlot(null);
     } catch (err) {
       setAuthError(extractFriendlyErrorMessage(err, 'Failed to sign out.'));
     } finally {
@@ -288,12 +226,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         profile,
         isAdmin,
+        adminSlot,
         authReady,
         authBusy,
         authError,
         schemaMissing,
         signInWithEmail,
-        signUpWithEmail,
         signOut,
         refreshProfile,
         clearAuthError,

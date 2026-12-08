@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeDynamicRoundSummary,
+  computeMoveRankOverride,
   computeQualifierSummary,
   computeTotalScore,
   computeTrend,
   decodeRoundStatus,
+  DEFAULT_COMPETITION_ROUNDS,
   encodeRoundStatus,
   formatOrdinal,
   formatQualifierCount,
@@ -13,9 +16,12 @@ import {
 } from './ranking';
 import { calculateCountdown, padTwo } from './countdown';
 import {
+  normalizeSuggestionStatus,
   parseHighlight,
   serializeHighlight,
+  validateAdminSlotEmail,
   validateAnnouncementInput,
+  validatePublicTeamRegistration,
   validateServiceInput,
   validateSuggestionInput,
   validateTeamInput,
@@ -486,3 +492,158 @@ test('computeFeedbackStats and buildFeedbackCsv calculate averages and sanitize 
   assert.ok(csv.includes('Riya Sharma'));
   assert.ok(csv.includes('"\'=HYPERLINK(""bad"") Loved the rounds"'));
 });
+
+test('in_progress and finalist round encodings remain backwards-compatible with legacy scores', () => {
+  assert.equal(encodeRoundStatus('in_progress'), 3);
+  assert.equal(encodeRoundStatus('finalist'), 4);
+  assert.equal(decodeRoundStatus(3), 'in_progress');
+  assert.equal(decodeRoundStatus(4), 'finalist');
+  assert.equal(decodeRoundStatus(5), 'qualified');
+  assert.equal(decodeRoundStatus(100), 'qualified');
+});
+
+test('rankLeaderboard preserves manual ranking overrides even when automatic scores change', () => {
+  const entries = [
+    makeEntry({
+      id: 'a',
+      teamId: 'a',
+      teamName: 'Alpha',
+      innovationScore: 2,
+      architectureScore: 2,
+      executionScore: 2,
+      numericScore: 300,
+    }),
+    makeEntry({
+      id: 'b',
+      teamId: 'b',
+      teamName: 'Beta',
+      innovationScore: 2,
+      architectureScore: 2,
+      executionScore: 2,
+      numericScore: 280,
+    }),
+    makeEntry({
+      id: 'c',
+      teamId: 'c',
+      teamName: 'Gamma',
+      innovationScore: 2,
+      architectureScore: 0,
+      executionScore: 0,
+      numericScore: 110,
+      manualOverride: true,
+      manualRank: 1,
+      overrideReason: 'Judges wildcard tie-breaker',
+    }),
+  ];
+
+  const ranked = rankLeaderboard(entries);
+  assert.equal(ranked[0].teamName, 'Gamma');
+  assert.equal(ranked[0].rank, 1);
+  assert.equal(ranked[0].autoRank, 3);
+  assert.equal(ranked[0].isManualOverride, true);
+  assert.equal(ranked[1].teamName, 'Alpha');
+  assert.equal(ranked[1].rank, 2);
+  assert.equal(ranked[2].teamName, 'Beta');
+  assert.equal(ranked[2].rank, 3);
+
+  // Boost Beta's automatic score above Alpha: Alpha & Beta reorder automatically,
+  // while Gamma stays locked at #1 because manualOverride is active!
+  entries[1].numericScore = 350;
+  const reranked = rankLeaderboard(entries);
+  assert.equal(reranked[0].teamName, 'Gamma');
+  assert.equal(reranked[0].rank, 1);
+  assert.equal(reranked[1].teamName, 'Beta');
+  assert.equal(reranked[1].rank, 2);
+  assert.equal(reranked[2].teamName, 'Alpha');
+  assert.equal(reranked[2].rank, 3);
+});
+
+test('computeMoveRankOverride plans up/down moves and swaps adjacent pinned teams', () => {
+  const ranked = rankLeaderboard([
+    makeEntry({ id: 'a', teamId: 'a', teamName: 'Alpha', numericScore: 300, manualOverride: true, manualRank: 1 }),
+    makeEntry({ id: 'b', teamId: 'b', teamName: 'Beta', numericScore: 200, manualOverride: true, manualRank: 2 }),
+    makeEntry({ id: 'c', teamId: 'c', teamName: 'Gamma', numericScore: 100 }),
+  ]);
+
+  assert.equal(computeMoveRankOverride(ranked, 'a', 'up'), null);
+  assert.equal(computeMoveRankOverride(ranked, 'c', 'down'), null);
+
+  const swapPlan = computeMoveRankOverride(ranked, 'b', 'up');
+  assert.ok(swapPlan);
+  assert.equal(swapPlan.previousRank, 2);
+  assert.equal(swapPlan.newRank, 1);
+  assert.equal(swapPlan.displacedTeamId, 'a');
+  assert.equal(swapPlan.displacedNewRank, 2);
+
+  const simplePlan = computeMoveRankOverride(ranked, 'c', 'up');
+  assert.ok(simplePlan);
+  assert.equal(simplePlan.newRank, 2);
+  assert.equal(simplePlan.displacedTeamId, 'b');
+  assert.equal(simplePlan.displacedNewRank, 3);
+});
+
+test('computeDynamicRoundSummary supports 4+ custom competition rounds', () => {
+  const fourRounds = [
+    ...DEFAULT_COMPETITION_ROUNDS.map((r) => ({ ...r, isFinale: false })),
+    {
+      id: 'r4',
+      roundNumber: 4,
+      name: 'Live Pitch Off',
+      dayLabel: 'Day 2 · Finale',
+      description: 'Final stage pitch.',
+      status: 'active' as const,
+      isFinale: true,
+    },
+  ];
+
+  const summary = computeDynamicRoundSummary(
+    fourRounds,
+    { 1: 'qualified', 2: 'qualified', 3: 'qualified', 4: 'in_progress' },
+    { round1: 'qualified', round2: 'qualified', round3: 'qualified' }
+  );
+  assert.equal(summary.totalRoundsCount, 4);
+  assert.equal(summary.roundsCleared, 3);
+  assert.equal(summary.currentRoundNumber, 4);
+  assert.equal(summary.liveStatus, 'in_progress');
+  assert.equal(summary.shortStatus, '3/4 Rounds');
+  assert.equal(summary.progressPercent, 75);
+});
+
+test('public team registration, 3-admin slot cap, and suggestion status normalization validate correctly', () => {
+  const badReg = validatePublicTeamRegistration({
+    teamCode: 'ok_1',
+    name: 'Cloud Crew',
+    track: 'Serverless',
+    leaderName: 'Aditi',
+    contactEmail: 'not-an-email',
+    members: ['Aditi'],
+    projectTitle: 'AlertHub',
+    description: 'Fast routing',
+  });
+  assert.ok(badReg.contactEmail);
+
+  const goodReg = validatePublicTeamRegistration({
+    teamCode: 'PP-201',
+    name: 'Cloud Crew',
+    track: 'Serverless',
+    leaderName: 'Aditi',
+    contactEmail: 'aditi@example.com',
+    institution: 'Amity University Patna',
+    members: ['Aditi', 'Rohan'],
+    projectTitle: 'AlertHub',
+    description: 'Fast routing',
+  });
+  assert.deepEqual(goodReg, {});
+
+  assert.ok(validateAdminSlotEmail(4, 'fourth@example.com'));
+  assert.ok(validateAdminSlotEmail(0, 'zero@example.com'));
+  assert.ok(validateAdminSlotEmail(2, 'bad-email'));
+  assert.equal(validateAdminSlotEmail(2, 'admin2@example.com'), null);
+
+  assert.equal(normalizeSuggestionStatus('new'), 'pending');
+  assert.equal(normalizeSuggestionStatus('pending'), 'pending');
+  assert.equal(normalizeSuggestionStatus('reviewed'), 'reviewed');
+  assert.equal(normalizeSuggestionStatus('implemented'), 'implemented');
+  assert.equal(normalizeSuggestionStatus('archived'), 'archived');
+});
+

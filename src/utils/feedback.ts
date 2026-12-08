@@ -195,7 +195,12 @@ export function parseFeedbackFromSuggestion(suggestion: Suggestion): EventFeedba
       isAnonymous,
       name: isAnonymous ? '' : suggestion.name,
       teamName: isAnonymous ? '' : suggestion.teamName,
-      status: suggestion.status,
+      status:
+        suggestion.status === 'archived'
+          ? 'archived'
+          : suggestion.status === 'reviewed' || suggestion.status === 'implemented'
+            ? 'reviewed'
+            : 'new',
       adminNotes: suggestion.adminNotes,
       source: 'suggestions',
       createdAt: suggestion.createdAt ?? null,

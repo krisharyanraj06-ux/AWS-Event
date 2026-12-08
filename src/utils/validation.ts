@@ -204,3 +204,69 @@ export function serializeHighlight(h: EventHighlight): string {
     SCHEMA_LIMITS.highlightMaxLen
   );
 }
+
+const SIMPLE_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export function validatePublicTeamRegistration(input: {
+  teamCode: string;
+  name: string;
+  track: string;
+  leaderName: string;
+  contactEmail: string;
+  institution?: string;
+  members: string[];
+  projectTitle: string;
+  description: string;
+}): ValidationErrors {
+  const errors = validateTeamInput({
+    teamCode: input.teamCode,
+    name: input.name,
+    track: input.track,
+    leaderName: input.leaderName,
+    members: input.members,
+    projectTitle: input.projectTitle,
+    description: input.description,
+    logoUrl: '',
+  });
+
+  const email = input.contactEmail.trim().toLowerCase();
+  if (!SIMPLE_EMAIL_PATTERN.test(email) || email.length > 160) {
+    errors.contactEmail = 'Please enter a valid team contact email address.';
+  }
+  if ((input.institution ?? '').trim().length > 140) {
+    errors.institution = 'Institution name must be 140 characters or fewer.';
+  }
+  return errors;
+}
+
+export function validateAdminSlotEmail(slot: number, email: string): string | null {
+  if (slot !== 1 && slot !== 2 && slot !== 3) {
+    return 'Admin allowlist is strictly limited to 3 accounts (slots 1, 2, and 3).';
+  }
+  const clean = email.trim().toLowerCase();
+  if (!clean) {
+    return 'Enter an email address to assign this admin slot.';
+  }
+  if (!SIMPLE_EMAIL_PATTERN.test(clean) || clean.length > 160) {
+    return 'Enter a valid email address (for example, organizer@example.com).';
+  }
+  return null;
+}
+
+export function normalizeSuggestionStatus(
+  status: string | undefined | null
+): 'pending' | 'reviewed' | 'implemented' | 'archived' {
+  switch ((status ?? '').toLowerCase()) {
+    case 'reviewed':
+      return 'reviewed';
+    case 'implemented':
+      return 'implemented';
+    case 'archived':
+      return 'archived';
+    case 'pending':
+    case 'new':
+    default:
+      return 'pending';
+  }
+}
+

@@ -23,6 +23,7 @@ import { FeedbackFormSection } from '../components/FeedbackFormSection';
 import { CardGridSkeleton } from '../components/LoadingSkeleton';
 import { BRAND_ASSETS } from '../types';
 import { formatDisplayDate, formatRelativeTime } from '../utils/countdown';
+import { formatCompetitionStatus, formatScore } from '../utils/ranking';
 import { parseHighlight } from '../utils/validation';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
@@ -69,6 +70,7 @@ export function HomePage() {
   const {
     eventConfig,
     teams,
+    competitionRounds,
     leaderboard,
     services,
     announcements,
@@ -399,10 +401,49 @@ export function HomePage() {
             </a>
           </div>
 
-          <div className="grid gap-5 md:grid-cols-3 items-stretch">
-            {PROMPTPIXEL_ROUNDS.map((round) => (
+          <div
+            className={
+              competitionRounds.length >= 4
+                ? 'grid gap-5 sm:grid-cols-2 lg:grid-cols-4 items-stretch'
+                : 'grid gap-5 md:grid-cols-3 items-stretch'
+            }
+          >
+            {(competitionRounds.length > 0
+              ? [...competitionRounds]
+                  .sort((a, b) => a.roundNumber - b.roundNumber)
+                  .map((r) => ({
+                    key: r.id,
+                    number: `${String(r.roundNumber).padStart(2, '0')}.`,
+                    day: r.dayLabel.split('·')[0]?.trim() || r.dayLabel,
+                    round: `Round ${r.roundNumber}`,
+                    name: r.name,
+                    subtitle: r.isFinale ? 'Grand Finale' : undefined,
+                    summary:
+                      r.description ||
+                      PROMPTPIXEL_ROUNDS[r.roundNumber - 1]?.summary ||
+                      'Live competition evaluation stage.',
+                    isFinale: r.isFinale,
+                    footerRight:
+                      r.status === 'active'
+                        ? 'Active Round'
+                        : r.isFinale
+                          ? '14 Finale Teams'
+                          : 'Qualifier Stage',
+                  }))
+              : PROMPTPIXEL_ROUNDS.map((r) => ({
+                  key: r.name,
+                  number: r.number,
+                  day: r.day,
+                  round: r.round,
+                  name: r.name,
+                  subtitle: 'subtitle' in r ? r.subtitle : undefined,
+                  summary: r.summary,
+                  isFinale: r.isFinale,
+                  footerRight: r.isFinale ? '14 Finale Teams' : 'Qualifier Stage',
+                }))
+            ).map((round) => (
               <article
-                key={round.name}
+                key={round.key}
                 className="glass-card group flex flex-col justify-between overflow-hidden rounded-xl p-6 sm:p-7"
               >
                 {round.isFinale && (
@@ -428,7 +469,7 @@ export function HomePage() {
 
                   <h3 className="mt-4 text-xl font-bold tracking-tight text-white group-hover:text-[#A855F7] transition-colors">
                     {round.name}
-                    {'subtitle' in round && round.subtitle ? (
+                    {round.subtitle ? (
                       <span className="block mt-1 text-sm font-medium text-purple-300/90">
                         ({round.subtitle})
                       </span>
@@ -440,9 +481,7 @@ export function HomePage() {
 
                 <div className="mt-6 flex items-center justify-between gap-3 border-t border-white/[0.08] pt-4 text-xs text-zinc-400">
                   <span>{round.day}</span>
-                  <span className="font-mono text-zinc-300">
-                    {round.isFinale ? '14 Finale Teams' : 'Qualifier Stage'}
-                  </span>
+                  <span className="font-mono text-zinc-300">{round.footerRight}</span>
                 </div>
               </article>
             ))}
@@ -672,10 +711,12 @@ export function HomePage() {
                       </span>
                       {ranking ? (
                         <span className="font-mono tabular-nums font-semibold text-white">
-                          {ranking.shortStatus}
-                          <span className="ml-1.5 font-sans font-normal text-purple-300">
-                            · {ranking.round3 === 'qualified' ? 'Finale' : ranking.round2 === 'qualified' ? 'R2' : 'R1'}
-                          </span>
+                          R{ranking.currentRoundNumber} · {formatCompetitionStatus(ranking.liveStatus)}
+                          {ranking.effectiveScore > 0 && (
+                            <span className="ml-1.5 font-normal text-purple-300">
+                              · {formatScore(ranking.effectiveScore)} pts
+                            </span>
+                          )}
                         </span>
                       ) : (
                         <span className="text-zinc-500">Qualifier pending</span>

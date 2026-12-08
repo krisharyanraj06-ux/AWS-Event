@@ -67,6 +67,28 @@ export function isSchemaMissingError(err: unknown): boolean {
   );
 }
 
+export function isMissingColumnError(err: unknown): boolean {
+  const e = asSupabaseError(err);
+  const msg = (e.message ?? '').toLowerCase();
+  return (
+    e.code === '42703' ||
+    e.code === 'PGRST204' ||
+    (msg.includes('column') && msg.includes('does not exist')) ||
+    msg.includes('could not find the')
+  );
+}
+
+export function isRpcMissingError(err: unknown): boolean {
+  const e = asSupabaseError(err);
+  const msg = (e.message ?? '').toLowerCase();
+  return (
+    e.code === 'PGRST202' ||
+    e.code === '42883' ||
+    msg.includes('could not find the function') ||
+    (msg.includes('function') && msg.includes('does not exist'))
+  );
+}
+
 export function extractFriendlyErrorMessage(
   err: unknown,
   fallback = 'Something went wrong. Please try again.'

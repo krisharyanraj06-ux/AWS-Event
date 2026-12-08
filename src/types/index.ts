@@ -2,7 +2,13 @@ export type EventStatus = 'upcoming' | 'live' | 'judging' | 'completed';
 
 export type ScoreTrend = 'up' | 'down' | 'steady';
 
-export type RoundStatus = 'pending' | 'qualified' | 'eliminated';
+export type RoundStatus = 'pending' | 'in_progress' | 'qualified' | 'eliminated' | 'finalist';
+
+export type CompetitionStatus = 'in_progress' | 'qualified' | 'eliminated' | 'finalist';
+
+export type TeamApprovalStatus = 'pending' | 'approved' | 'rejected';
+
+export type CompetitionRoundState = 'upcoming' | 'active' | 'completed';
 
 export type SuggestionCategory =
   | 'Event Experience'
@@ -12,7 +18,7 @@ export type SuggestionCategory =
   | 'Technical Support'
   | 'Other';
 
-export type SuggestionStatus = 'new' | 'reviewed' | 'archived';
+export type SuggestionStatus = 'pending' | 'reviewed' | 'implemented' | 'new' | 'archived';
 
 export type ServiceCategory =
   | 'Workshop'
@@ -29,6 +35,14 @@ export type AnnouncementCategory =
   | 'Urgent';
 
 export type UserRole = 'participant' | 'admin';
+
+export type RankingChangeType =
+  | 'manual_override'
+  | 'move_up'
+  | 'move_down'
+  | 'clear_override'
+  | 'clear_all'
+  | 'auto_recalc';
 
 export interface EventHighlight {
   metric: string;
@@ -77,8 +91,59 @@ export interface Team {
   logoUrl: string;
   featured: boolean;
   published: boolean;
+  approvalStatus?: TeamApprovalStatus;
+  contactEmail?: string;
+  institution?: string;
+  currentRound?: number;
+  competitionStatus?: CompetitionStatus;
   createdAt?: Date | null;
   updatedAt?: Date | null;
+}
+
+export interface CompetitionRound {
+  id: string;
+  roundNumber: number;
+  name: string;
+  dayLabel: string;
+  description: string;
+  status: CompetitionRoundState;
+  isFinale: boolean;
+  createdAt?: Date | null;
+  updatedAt?: Date | null;
+}
+
+export interface TeamRoundProgress {
+  id: string;
+  teamId: string;
+  roundId: string;
+  status: RoundStatus;
+  score: number;
+  updatedAt?: Date | null;
+}
+
+export interface TeamRoundHistoryEntry {
+  id: string;
+  teamId: string;
+  roundId: string | null;
+  roundNumber: number;
+  roundName: string;
+  previousStatus: string;
+  newStatus: string;
+  previousScore: number;
+  newScore: number;
+  note: string;
+  actorEmail: string;
+  createdAt?: Date | null;
+}
+
+export interface PublicTeamHistoryEntry {
+  id: string;
+  roundNumber: number;
+  roundName: string;
+  previousStatus: string;
+  newStatus: string;
+  newScore: number;
+  createdAt?: Date | null;
 }
 
 export interface LeaderboardEntry {
@@ -93,6 +158,14 @@ export interface LeaderboardEntry {
   executionScore: number;
   bonusPoints: number;
   totalScore: number;
+  numericScore?: number;
+  manualRank?: number | null;
+  manualOverride?: boolean;
+  overrideReason?: string;
+  overrideUpdatedBy?: string;
+  overrideUpdatedAt?: Date | null;
+  currentRound?: number;
+  competitionStatus?: CompetitionStatus;
   lastDelta: number;
   trend: ScoreTrend;
   published: boolean;
@@ -101,17 +174,54 @@ export interface LeaderboardEntry {
 
 export interface RankedLeaderboardEntry extends LeaderboardEntry {
   rank: number;
+  autoRank: number;
+  isManualOverride: boolean;
+  effectiveScore: number;
   basePoints: number;
   percentOfLeader: number;
   round1: RoundStatus;
   round2: RoundStatus;
   round3: RoundStatus;
+  roundStatuses: Record<number, RoundStatus>;
+  totalRoundsCount: number;
   roundsCleared: number;
+  currentRoundNumber: number;
+  liveStatus: CompetitionStatus;
   stageScore: number;
   stageLabel: string;
   shortStatus: string;
   isEliminated: boolean;
   progressPercent: number;
+}
+
+export interface RankingAuditLog {
+  id: string;
+  teamId: string | null;
+  teamName: string;
+  previousRank: number;
+  newRank: number;
+  changeType: RankingChangeType;
+  reason: string;
+  actorEmail: string;
+  createdAt?: Date | null;
+}
+
+export interface AdminAllowlistSlot {
+  slot: 1 | 2 | 3;
+  email: string | null;
+  displayName: string;
+  isActive: boolean;
+  addedBy: string;
+  updatedAt?: Date | null;
+}
+
+export interface UpgradeSchemaStatus {
+  adminAllowlist: boolean;
+  competitionRounds: boolean;
+  teamRoundProgress: boolean;
+  rankingAuditLogs: boolean;
+  feedback: boolean;
+  allReady: boolean;
 }
 
 export interface Winner {
@@ -270,6 +380,8 @@ export const SERVICE_ICON_OPTIONS = [
   'code',
   'book',
 ] as const;
+
+export const MAX_ADMIN_ACCOUNTS = 3;
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'krisharyanraj06@gmail.com';
 

@@ -6,6 +6,7 @@ import {
   CalendarCog,
   ExternalLink,
   FileEdit,
+  Flag,
   Inbox,
   Layers,
   LayoutDashboard,
@@ -23,6 +24,7 @@ export type AdminSectionId =
   | 'overview'
   | 'event'
   | 'teams'
+  | 'rounds'
   | 'leaderboard'
   | 'winners'
   | 'feedback'
@@ -39,7 +41,8 @@ export const ADMIN_NAV_ITEMS: Array<{
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'event', label: 'Event Settings', icon: CalendarCog },
   { id: 'teams', label: 'Teams', icon: Users },
-  { id: 'leaderboard', label: 'Qualifiers', icon: BarChart3 },
+  { id: 'rounds', label: 'Live Rounds', icon: Flag },
+  { id: 'leaderboard', label: 'Leaderboard', icon: BarChart3 },
   { id: 'winners', label: 'Winners', icon: Award },
   { id: 'feedback', label: 'Event Feedback', icon: Star },
   { id: 'suggestions', label: 'Suggestions', icon: Inbox },
@@ -51,6 +54,7 @@ export const ADMIN_NAV_ITEMS: Array<{
 interface AdminLayoutProps {
   activeSection: AdminSectionId;
   onSelectSection: (section: AdminSectionId) => void;
+  pendingTeamsCount?: number;
   unreadFeedbackCount?: number;
   unreadSuggestionsCount?: number;
   headerAction?: ReactNode;
@@ -60,6 +64,7 @@ interface AdminLayoutProps {
 export function AdminLayout({
   activeSection,
   onSelectSection,
+  pendingTeamsCount = 0,
   unreadFeedbackCount = 0,
   unreadSuggestionsCount = 0,
   headerAction,
@@ -120,6 +125,11 @@ export function AdminLayout({
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className="truncate">{label}</span>
               </span>
+              {id === 'teams' && pendingTeamsCount > 0 && (
+                <span className="font-mono tabular-nums text-xs font-semibold text-[#38BDF8]">
+                  {pendingTeamsCount}
+                </span>
+              )}
               {id === 'feedback' && unreadFeedbackCount > 0 && (
                 <span className="font-mono tabular-nums text-xs font-semibold text-[#A855F7]">
                   {unreadFeedbackCount}

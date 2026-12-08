@@ -18,26 +18,32 @@ import {
 } from '../data/sampleData';
 import {
   fetchPublicAnnouncements,
+  fetchPublicCompetitionRounds,
   fetchPublicEventConfig,
   fetchPublicLeaderboard,
   fetchPublicServices,
+  fetchPublicTeamRoundProgress,
   fetchPublicTeams,
   fetchPublicWinners,
 } from '../services/supabaseService';
 import type {
   Announcement,
+  CompetitionRound,
   EventConfig,
   LeaderboardEntry,
   RankedLeaderboardEntry,
   ServiceActivity,
   Team,
+  TeamRoundProgress,
   Winner,
 } from '../types';
-import { rankLeaderboard } from '../utils/ranking';
+import { DEFAULT_COMPETITION_ROUNDS, rankLeaderboard } from '../utils/ranking';
 
 interface EventDataContextValue {
   eventConfig: EventConfig;
   teams: Team[];
+  competitionRounds: CompetitionRound[];
+  teamRoundProgress: TeamRoundProgress[];
   leaderboard: RankedLeaderboardEntry[];
   winners: Winner[];
   services: ServiceActivity[];
@@ -58,6 +64,8 @@ const EventDataContext = createContext<EventDataContextValue | null>(null);
 export function EventDataProvider({ children }: { children: ReactNode }) {
   const [liveEvent, setLiveEvent] = useState<EventConfig | null>(null);
   const [liveTeams, setLiveTeams] = useState<Team[]>([]);
+  const [liveRounds, setLiveRounds] = useState<CompetitionRound[]>(DEFAULT_COMPETITION_ROUNDS);
+  const [liveRoundProgress, setLiveRoundProgress] = useState<TeamRoundProgress[]>([]);
   const [liveLeaderboard, setLiveLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [liveWinners, setLiveWinners] = useState<Winner[]>([]);
   const [liveServices, setLiveServices] = useState<ServiceActivity[]>([]);
@@ -82,17 +90,23 @@ export function EventDataProvider({ children }: { children: ReactNode }) {
       fetchPublicWinners(),
       fetchPublicServices(),
       fetchPublicAnnouncements(),
+      fetchPublicCompetitionRounds(),
+      fetchPublicTeamRoundProgress(),
     ]);
 
     let missingDetected = false;
     let unexpectedError = false;
 
-    const handle = <T,>(res: PromiseSettledResult<T>, apply: (val: T) => void) => {
+    const handle = <T,>(
+      res: PromiseSettledResult<T>,
+      apply: (val: T) => void,
+      optional = false
+    ) => {
       if (res.status === 'fulfilled') {
         apply(res.value);
       } else if (isSchemaMissingError(res.reason)) {
-        missingDetected = true;
-      } else {
+        if (!optional) missingDetected = true;
+      } else if (!optional) {
         unexpectedError = true;
       }
     };
@@ -103,6 +117,8 @@ export function EventDataProvider({ children }: { children: ReactNode }) {
     handle(results[3], setLiveWinners);
     handle(results[4], setLiveServices);
     handle(results[5], setLiveAnnouncements);
+    handle(results[6], setLiveRounds, true);
+    handle(results[7], setLiveRoundProgress, true);
 
     setSchemaMissing(missingDetected);
     if (unexpectedError && !missingDetected) {
@@ -118,7 +134,7 @@ export function EventDataProvider({ children }: { children: ReactNode }) {
     void loadAllPublicData();
   }, [loadAllPublicData]);
 
-  // Subscribe to Supabase Realtime for live updates once tables exist
+  // Subscribe to Supabase Realtime for instant public updates across all public tables
   useEffect(() => {
     if (!isSupabaseConfigured || schemaMissing) return;
 
@@ -127,7 +143,7 @@ export function EventDataProvider({ children }: { children: ReactNode }) {
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       refreshTimer = window.setTimeout(() => {
         void loadAllPublicData();
-      }, 250);
+      }, 220);
     };
 
     const channel = supabase
@@ -136,7 +152,22 @@ export function EventDataProvider({ children }: { children: ReactNode }) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'teams' }, scheduleRefresh)
       .on(
         'postgres_changes',
+        { event: '*', schema: 'public', table: 'team_members' },
+        scheduleRefresh
+      )
+      .on(
+        'postgres_changes',
         { event: '*', schema: 'public', table: 'leaderboard' },
+        scheduleRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'competition_rounds' },
+        scheduleRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'team_round_progress' },
         scheduleRefresh
       )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'winners' }, scheduleRefresh)
@@ -193,10 +224,20 @@ export function EventDataProvider({ children }: { children: ReactNode }) {
         ? SAMPLE_ANNOUNCEMENTS
         : [];
 
+    const competitionRounds =
+      liveRounds.length > 0 ? liveRounds : DEFAULT_COMPETITION_ROUNDS;
+
+    const rankedLeaderboard = rankLeaderboard(rawLeaderboard, {
+      rounds: hasLiveDatabaseData ? competitionRounds : DEFAULT_COMPETITION_ROUNDS,
+      roundProgress: hasLiveDatabaseData ? liveRoundProgress : undefined,
+    });
+
     return {
       eventConfig,
       teams,
-      leaderboard: rankLeaderboard(rawLeaderboard),
+      competitionRounds,
+      teamRoundProgress: hasLiveDatabaseData ? liveRoundProgress : [],
+      leaderboard: rankedLeaderboard,
       winners,
       services,
       announcements,
@@ -213,6 +254,8 @@ export function EventDataProvider({ children }: { children: ReactNode }) {
   }, [
     liveEvent,
     liveTeams,
+    liveRounds,
+    liveRoundProgress,
     liveLeaderboard,
     liveWinners,
     liveServices,

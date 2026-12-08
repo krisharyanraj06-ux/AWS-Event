@@ -33,11 +33,11 @@ export function ProtectedAdminRoute({ children }: { children: ReactNode }) {
           <h1 className="text-xl font-semibold text-white">Administrator access required</h1>
           <p className="mt-2.5 text-sm leading-relaxed text-slate-300">
             Signed in as <span className="font-mono text-xs text-white">{user.email}</span>. This
-            account does not hold administrator permissions for the event dashboard.
+            account is not on the server-side administrator allowlist or has an unconfirmed email.
           </p>
           <p className="mt-2 text-xs text-slate-400">
-            Ask a verified organizer to grant access using your account ID:{' '}
-            <span className="font-mono text-slate-300 select-all">{user.uid}</span>
+            Dashboard access is strictly restricted to the 3 pre-approved event administrator
+            accounts verified by Supabase Auth and PostgreSQL Row Level Security.
           </p>
           <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
             <Link

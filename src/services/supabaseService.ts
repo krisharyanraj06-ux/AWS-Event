@@ -1,4 +1,10 @@
-import { assertSupabaseConfigured, isSchemaMissingError, supabase } from '../lib/supabase';
+import {
+  assertSupabaseConfigured,
+  isMissingColumnError,
+  isRpcMissingError,
+  isSchemaMissingError,
+  supabase,
+} from '../lib/supabase';
 import {
   SAMPLE_ANNOUNCEMENTS,
   SAMPLE_EVENT_CONFIG,
@@ -11,19 +17,30 @@ import {
   BOOTSTRAP_ADMIN_EMAIL,
   DEFAULT_SOCIAL_LINKS,
   type ActivityLog,
+  type AdminAllowlistSlot,
   type AdminGrant,
   type Announcement,
+  type CompetitionRound,
+  type CompetitionRoundState,
+  type CompetitionStatus,
   type EventConfig,
   type EventFeedback,
   type FeedbackSource,
   type FeedbackStatus,
   type LeaderboardEntry,
+  type PublicTeamHistoryEntry,
+  type RankingAuditLog,
+  type RankingChangeType,
   type RoundStatus,
   type ServiceActivity,
   type Suggestion,
   type SuggestionCategory,
   type SuggestionStatus,
   type Team,
+  type TeamApprovalStatus,
+  type TeamRoundHistoryEntry,
+  type TeamRoundProgress,
+  type UpgradeSchemaStatus,
   type UserProfile,
   type Winner,
 } from '../types';
@@ -38,11 +55,12 @@ import {
   computeQualifierSummary,
   computeTotalScore,
   computeTrend,
+  DEFAULT_COMPETITION_ROUNDS,
   encodeRoundStatus,
   sanitizeScore,
 } from '../utils/ranking';
 import { sanitizeUrl } from '../utils/url';
-import { SCHEMA_LIMITS } from '../utils/validation';
+import { normalizeSuggestionStatus, SCHEMA_LIMITS } from '../utils/validation';
 
 function toDate(value: unknown): Date | null {
   if (!value) return null;
@@ -132,6 +150,18 @@ export function mapEventRow(row: Record<string, unknown>): EventConfig {
 
 export function mapTeamRow(row: Record<string, unknown>): Team {
   const leaderName = String(row.leader_name ?? '');
+  const rawApproval = String(row.approval_status ?? 'approved');
+  const approvalStatus: TeamApprovalStatus =
+    rawApproval === 'pending' || rawApproval === 'rejected' ? rawApproval : 'approved';
+  const rawCompStatus = String(row.competition_status ?? 'in_progress');
+  const competitionStatus: CompetitionStatus =
+    rawCompStatus === 'qualified' ||
+    rawCompStatus === 'eliminated' ||
+    rawCompStatus === 'finalist'
+      ? rawCompStatus
+      : 'in_progress';
+  const currentRound = Number(row.current_round ?? 1);
+
   return {
     id: String(row.id ?? ''),
     teamCode: String(row.team_code ?? ''),
@@ -144,6 +174,9 @@ export function mapTeamRow(row: Record<string, unknown>): Team {
     logoUrl: sanitizeUrl(String(row.logo_url ?? '')),
     featured: Boolean(row.featured ?? false),
     published: Boolean(row.published ?? true),
+    approvalStatus,
+    currentRound: Number.isFinite(currentRound) && currentRound >= 1 ? Math.round(currentRound) : 1,
+    competitionStatus,
     createdAt: toDate(row.created_at),
     updatedAt: toDate(row.updated_at),
   };
@@ -162,8 +195,26 @@ export function mapLeaderboardRow(row: Record<string, unknown>): LeaderboardEntr
     row.total_score !== undefined && row.total_score !== null
       ? Number(row.total_score)
       : computeTotalScore({ innovationScore, architectureScore, executionScore, bonusPoints });
+  const numericScore =
+    row.numeric_score !== undefined && row.numeric_score !== null
+      ? Number(row.numeric_score)
+      : 0;
+  const rawManualRank = row.manual_rank;
+  const manualRank =
+    rawManualRank !== undefined && rawManualRank !== null && Number.isFinite(Number(rawManualRank))
+      ? Math.max(1, Math.round(Number(rawManualRank)))
+      : null;
 
   const leaderName = joinedTeam ? String(joinedTeam.leader_name ?? '') : '';
+  const rawCompStatus = joinedTeam ? String(joinedTeam.competition_status ?? '') : '';
+  const competitionStatus: CompetitionStatus | undefined =
+    rawCompStatus === 'in_progress' ||
+    rawCompStatus === 'qualified' ||
+    rawCompStatus === 'eliminated' ||
+    rawCompStatus === 'finalist'
+      ? rawCompStatus
+      : undefined;
+
   return {
     id: String(row.id ?? row.team_id ?? ''),
     teamId: String(row.team_id ?? ''),
@@ -176,9 +227,53 @@ export function mapLeaderboardRow(row: Record<string, unknown>): LeaderboardEntr
     executionScore,
     bonusPoints,
     totalScore,
+    numericScore: Number.isFinite(numericScore) ? numericScore : 0,
+    manualRank,
+    manualOverride: Boolean(row.manual_override ?? false) && manualRank !== null,
+    overrideReason: String(row.override_reason ?? ''),
+    overrideUpdatedBy: String(row.override_updated_by ?? ''),
+    overrideUpdatedAt: toDate(row.override_updated_at),
+    currentRound:
+      joinedTeam && joinedTeam.current_round !== undefined
+        ? Math.max(1, Math.round(Number(joinedTeam.current_round) || 1))
+        : undefined,
+    competitionStatus,
     lastDelta: Number(row.last_delta ?? 0),
     trend: (row.trend as LeaderboardEntry['trend']) ?? 'steady',
     published: Boolean(row.published ?? true),
+    updatedAt: toDate(row.updated_at),
+  };
+}
+
+export function mapCompetitionRoundRow(row: Record<string, unknown>): CompetitionRound {
+  const rawState = String(row.status ?? 'upcoming');
+  const status: CompetitionRoundState =
+    rawState === 'active' || rawState === 'completed' ? rawState : 'upcoming';
+  return {
+    id: String(row.id ?? ''),
+    roundNumber: Math.max(1, Math.round(Number(row.round_number ?? 1))),
+    name: String(row.name ?? 'Round'),
+    dayLabel: String(row.day_label ?? 'Day 1'),
+    description: String(row.description ?? ''),
+    status,
+    isFinale: Boolean(row.is_finale ?? false),
+    createdAt: toDate(row.created_at),
+    updatedAt: toDate(row.updated_at),
+  };
+}
+
+export function mapRoundProgressRow(row: Record<string, unknown>): TeamRoundProgress {
+  const raw = String(row.status ?? 'pending');
+  const status: RoundStatus =
+    raw === 'in_progress' || raw === 'qualified' || raw === 'eliminated' || raw === 'finalist'
+      ? raw
+      : 'pending';
+  return {
+    id: String(row.id ?? ''),
+    teamId: String(row.team_id ?? ''),
+    roundId: String(row.round_id ?? ''),
+    status,
+    score: Number.isFinite(Number(row.score)) ? Number(row.score) : 0,
     updatedAt: toDate(row.updated_at),
   };
 }
@@ -248,7 +343,7 @@ export function mapSuggestionRow(row: Record<string, unknown>): Suggestion {
     teamName: String(row.team_name ?? ''),
     category: (row.category as SuggestionCategory) ?? 'Other',
     message: String(row.message ?? ''),
-    status: (row.status as SuggestionStatus) ?? 'new',
+    status: normalizeSuggestionStatus(String(row.status ?? 'pending')),
     adminNotes: String(row.admin_notes ?? ''),
     createdAt: toDate(row.created_at),
     updatedAt: toDate(row.updated_at),
@@ -294,11 +389,29 @@ export async function fetchPublicTeams(): Promise<Team[]> {
   assertSupabaseConfigured();
   const { data, error } = await supabase
     .from('teams')
-    .select('*, team_members(full_name, is_leader, created_at)')
+    .select(
+      'id, team_code, name, track, leader_name, project_title, description, logo_url, featured, published, approval_status, current_round, competition_status, created_at, updated_at, team_members(full_name, is_leader, created_at)'
+    )
     .eq('published', true)
+    .eq('approval_status', 'approved')
     .order('team_code', { ascending: true })
     .limit(150);
-  if (error) throw error;
+
+  if (error) {
+    if (isMissingColumnError(error)) {
+      const { data: legacyData, error: legacyErr } = await supabase
+        .from('teams')
+        .select(
+          'id, team_code, name, track, leader_name, project_title, description, logo_url, featured, published, created_at, updated_at, team_members(full_name, is_leader, created_at)'
+        )
+        .eq('published', true)
+        .order('team_code', { ascending: true })
+        .limit(150);
+      if (legacyErr) throw legacyErr;
+      return (legacyData ?? []).map((row) => mapTeamRow(row as Record<string, unknown>));
+    }
+    throw error;
+  }
   return (data ?? []).map((row) => mapTeamRow(row as Record<string, unknown>));
 }
 
@@ -306,12 +419,83 @@ export async function fetchPublicLeaderboard(): Promise<LeaderboardEntry[]> {
   assertSupabaseConfigured();
   const { data, error } = await supabase
     .from('leaderboard')
-    .select('*, teams!inner(id, team_code, name, track, leader_name, team_members(full_name, is_leader, created_at))')
+    .select(
+      '*, teams!inner(id, team_code, name, track, leader_name, current_round, competition_status, approval_status, team_members(full_name, is_leader, created_at))'
+    )
     .eq('published', true)
     .order('total_score', { ascending: false })
     .limit(150);
-  if (error) throw error;
-  return (data ?? []).map((row) => mapLeaderboardRow(row as Record<string, unknown>));
+
+  if (error) {
+    if (isMissingColumnError(error)) {
+      const { data: legacyData, error: legacyErr } = await supabase
+        .from('leaderboard')
+        .select(
+          '*, teams!inner(id, team_code, name, track, leader_name, team_members(full_name, is_leader, created_at))'
+        )
+        .eq('published', true)
+        .order('total_score', { ascending: false })
+        .limit(150);
+      if (legacyErr) throw legacyErr;
+      return (legacyData ?? []).map((row) => mapLeaderboardRow(row as Record<string, unknown>));
+    }
+    throw error;
+  }
+  return (data ?? [])
+    .filter((row) => {
+      const t = Array.isArray(row.teams) ? row.teams[0] : row.teams;
+      return !t?.approval_status || t.approval_status === 'approved';
+    })
+    .map((row) => mapLeaderboardRow(row as Record<string, unknown>));
+}
+
+export async function fetchPublicCompetitionRounds(): Promise<CompetitionRound[]> {
+  assertSupabaseConfigured();
+  const { data, error } = await supabase
+    .from('competition_rounds')
+    .select('*')
+    .order('round_number', { ascending: true })
+    .limit(20);
+  if (error) {
+    if (isSchemaMissingError(error)) return DEFAULT_COMPETITION_ROUNDS;
+    throw error;
+  }
+  const rows = (data ?? []).map((row) => mapCompetitionRoundRow(row as Record<string, unknown>));
+  return rows.length > 0 ? rows : DEFAULT_COMPETITION_ROUNDS;
+}
+
+export async function fetchPublicTeamRoundProgress(): Promise<TeamRoundProgress[]> {
+  assertSupabaseConfigured();
+  const { data, error } = await supabase
+    .from('team_round_progress')
+    .select('id, team_id, round_id, status, score, updated_at')
+    .limit(1000);
+  if (error) {
+    if (isSchemaMissingError(error)) return [];
+    throw error;
+  }
+  return (data ?? []).map((row) => mapRoundProgressRow(row as Record<string, unknown>));
+}
+
+export async function fetchPublicTeamHistory(teamId: string): Promise<PublicTeamHistoryEntry[]> {
+  assertSupabaseConfigured();
+  const { data, error } = await supabase.rpc('get_public_team_history', {
+    p_team_id: teamId,
+  });
+  if (error) {
+    if (isRpcMissingError(error) || isSchemaMissingError(error)) return [];
+    return [];
+  }
+  if (!Array.isArray(data)) return [];
+  return data.map((row: Record<string, unknown>) => ({
+    id: String(row.id ?? ''),
+    roundNumber: Number(row.round_number ?? 1),
+    roundName: String(row.round_name ?? ''),
+    previousStatus: String(row.previous_status ?? 'pending'),
+    newStatus: String(row.new_status ?? 'pending'),
+    newScore: Number(row.new_score ?? 0),
+    createdAt: toDate(row.created_at),
+  }));
 }
 
 export async function fetchPublicWinners(): Promise<Winner[]> {
@@ -410,17 +594,79 @@ export async function submitSuggestion(payload: {
 }): Promise<string> {
   assertSupabaseConfigured();
   const id = generateUuid();
-  const { error } = await supabase.from('suggestions').insert({
+  const baseRow = {
     id,
     name: payload.name.trim().slice(0, SCHEMA_LIMITS.suggestionNameMax),
     team_name: payload.teamName.trim().slice(0, SCHEMA_LIMITS.suggestionTeamMax),
     category: payload.category,
     message: payload.message.trim().slice(0, SCHEMA_LIMITS.suggestionMessageMax),
-    status: 'new',
     admin_notes: '',
+  };
+
+  const { error } = await supabase.from('suggestions').insert({
+    ...baseRow,
+    status: 'pending',
   });
-  if (error) throw error;
+
+  if (error) {
+    // Graceful compatibility if live DB still runs pre-003 check constraint ('new' | 'reviewed' | 'archived')
+    if (error.code === '23514' || error.code === '42501') {
+      const { error: fallbackErr } = await supabase.from('suggestions').insert({
+        ...baseRow,
+        status: 'new',
+      });
+      if (fallbackErr) throw fallbackErr;
+      return id;
+    }
+    throw error;
+  }
   return id;
+}
+
+// ---------------------------------------------------------------------------
+// Public Team Registration (SECURITY DEFINER RPC -> creates PENDING team only)
+// ---------------------------------------------------------------------------
+export async function registerTeamPublic(payload: {
+  teamCode: string;
+  name: string;
+  track: string;
+  leaderName: string;
+  contactEmail: string;
+  institution?: string;
+  members: string[];
+  projectTitle: string;
+  description: string;
+}): Promise<string> {
+  assertSupabaseConfigured();
+  const cleanMembers = Array.from(
+    new Set(
+      payload.members
+        .map((m) => m.trim().slice(0, SCHEMA_LIMITS.teamMemberNameMax))
+        .filter(Boolean)
+    )
+  ).slice(0, SCHEMA_LIMITS.teamMembersMax);
+
+  const { data, error } = await supabase.rpc('register_team_public', {
+    p_team_code: payload.teamCode.trim().toUpperCase().slice(0, 24),
+    p_name: payload.name.trim().slice(0, SCHEMA_LIMITS.teamNameMax),
+    p_track: payload.track.trim().slice(0, SCHEMA_LIMITS.teamTrackMax),
+    p_leader_name: payload.leaderName.trim().slice(0, SCHEMA_LIMITS.teamLeaderMax),
+    p_members: cleanMembers,
+    p_project_title: payload.projectTitle.trim().slice(0, SCHEMA_LIMITS.projectTitleMax),
+    p_description: payload.description.trim().slice(0, SCHEMA_LIMITS.teamDescriptionMax),
+    p_contact_email: payload.contactEmail.trim().toLowerCase().slice(0, 160),
+    p_institution: (payload.institution ?? '').trim().slice(0, 140),
+  });
+
+  if (error) {
+    if (isRpcMissingError(error)) {
+      throw new Error(
+        'Public team registration requires running supabase/migrations/003_live_event_upgrade.sql in your Supabase SQL Editor first.'
+      );
+    }
+    throw error;
+  }
+  return String(data ?? '');
 }
 
 // ---------------------------------------------------------------------------
@@ -563,10 +809,121 @@ export async function fetchAllTeamsAdmin(): Promise<Team[]> {
   const { data, error } = await supabase
     .from('teams')
     .select('*, team_members(full_name, is_leader, created_at)')
-    .order('team_code', { ascending: true })
+    .order('created_at', { ascending: false })
     .limit(200);
   if (error) throw error;
-  return (data ?? []).map((row) => mapTeamRow(row as Record<string, unknown>));
+
+  const teams = (data ?? []).map((row) => mapTeamRow(row as Record<string, unknown>));
+
+  // Best-effort attach private contact emails from admin-only team_contacts table
+  try {
+    const { data: contacts, error: cErr } = await supabase
+      .from('team_contacts')
+      .select('team_id, contact_email, institution');
+    if (!cErr && Array.isArray(contacts)) {
+      const contactMap = new Map(
+        contacts.map((c) => [
+          String(c.team_id),
+          {
+            email: String(c.contact_email ?? ''),
+            institution: String(c.institution ?? ''),
+          },
+        ])
+      );
+      for (const team of teams) {
+        const contact = contactMap.get(team.id);
+        if (contact) {
+          team.contactEmail = contact.email;
+          team.institution = contact.institution;
+        }
+      }
+    }
+  } catch {
+    // Optional migration 003 table not applied yet
+  }
+
+  return teams;
+}
+
+export async function setTeamApprovalStatusAdmin(
+  team: Team,
+  decision: 'approved' | 'rejected'
+): Promise<void> {
+  assertSupabaseConfigured();
+  const isApproved = decision === 'approved';
+  const { error } = await supabase
+    .from('teams')
+    .update({
+      approval_status: decision,
+      published: isApproved,
+    })
+    .eq('id', team.id);
+
+  if (error) {
+    if (isMissingColumnError(error)) {
+      const { error: fallbackErr } = await supabase
+        .from('teams')
+        .update({ published: isApproved })
+        .eq('id', team.id);
+      if (fallbackErr) throw fallbackErr;
+    } else {
+      throw error;
+    }
+  }
+
+  if (isApproved) {
+    // Ensure a leaderboard row exists without overwriting any existing scores or manual override
+    const { data: existingLb } = await supabase
+      .from('leaderboard')
+      .select('id')
+      .eq('team_id', team.id)
+      .maybeSingle();
+
+    if (!existingLb) {
+      await supabase.from('leaderboard').insert({
+        team_id: team.id,
+        innovation_score: encodeRoundStatus('in_progress'),
+        architecture_score: 0,
+        execution_score: 0,
+        bonus_points: 0,
+        last_delta: 0,
+        trend: 'steady',
+        published: true,
+      });
+    } else {
+      await supabase.from('leaderboard').update({ published: true }).eq('team_id', team.id);
+    }
+
+    // Best-effort initialize Round 1 progress
+    try {
+      const { data: r1 } = await supabase
+        .from('competition_rounds')
+        .select('id')
+        .eq('round_number', 1)
+        .maybeSingle();
+      if (r1?.id) {
+        await supabase.from('team_round_progress').upsert(
+          {
+            team_id: team.id,
+            round_id: r1.id,
+            status: 'in_progress',
+            score: 0,
+          },
+          { onConflict: 'team_id,round_id', ignoreDuplicates: true }
+        );
+      }
+    } catch {
+      // Optional 003 table
+    }
+  } else {
+    await supabase.from('leaderboard').update({ published: false }).eq('team_id', team.id);
+  }
+
+  await recordAdminActivity(
+    isApproved ? 'Approved team registration' : 'Rejected team registration',
+    'team',
+    `${team.teamCode} · ${team.name}`
+  );
 }
 
 async function replaceTeamMembers(
@@ -789,6 +1146,7 @@ export async function upsertLeaderboardQualifier(
     round1: RoundStatus;
     round2: RoundStatus;
     round3: RoundStatus;
+    numericScore?: number;
     published?: boolean;
   },
   previousTotal?: number
@@ -799,35 +1157,666 @@ export async function upsertLeaderboardQualifier(
   const r3 = encodeRoundStatus(rounds.round3);
   const totalScore = r1 + r2 + r3;
 
-  let prev = previousTotal;
-  if (prev === undefined) {
-    const { data: existing } = await supabase
-      .from('leaderboard')
-      .select('total_score')
-      .eq('team_id', team.id)
-      .maybeSingle();
-    prev = existing ? Number(existing.total_score ?? 0) : 0;
-  }
+  const { data: existing } = await supabase
+    .from('leaderboard')
+    .select('id, total_score')
+    .eq('team_id', team.id)
+    .maybeSingle();
 
+  const prev = previousTotal ?? (existing ? Number(existing.total_score ?? 0) : 0);
   const { delta, trend } = computeTrend(prev, totalScore);
 
-  const { error } = await supabase.from('leaderboard').upsert(
+  const baseFields: Record<string, unknown> = {
+    innovation_score: r1,
+    architecture_score: r2,
+    execution_score: r3,
+    bonus_points: 0,
+    last_delta: delta,
+    trend,
+    published: rounds.published ?? team.published,
+  };
+
+  if (rounds.numericScore !== undefined && Number.isFinite(rounds.numericScore)) {
+    baseFields.numeric_score = sanitizeScore(rounds.numericScore, SCHEMA_LIMITS.totalScoreMax);
+  }
+
+  // IMPORTANT: Deliberately omit manual_rank / manual_override so automatic qualifier & score
+  // updates NEVER overwrite an active manual ranking override.
+  const writeOp = existing
+    ? supabase.from('leaderboard').update(baseFields).eq('team_id', team.id)
+    : supabase.from('leaderboard').insert({ team_id: team.id, ...baseFields });
+
+  const { error } = await writeOp;
+  if (error) {
+    if (isMissingColumnError(error) && 'numeric_score' in baseFields) {
+      delete baseFields.numeric_score;
+      const retryOp = existing
+        ? supabase.from('leaderboard').update(baseFields).eq('team_id', team.id)
+        : supabase.from('leaderboard').insert({ team_id: team.id, ...baseFields });
+      const { error: retryErr } = await retryOp;
+      if (retryErr) throw retryErr;
+    } else {
+      throw error;
+    }
+  }
+
+  const summary = computeQualifierSummary(rounds);
+
+  // Best-effort sync teams.current_round & competition_status
+  try {
+    await supabase
+      .from('teams')
+      .update({
+        current_round: summary.currentRoundNumber,
+        competition_status: summary.liveStatus,
+      })
+      .eq('id', team.id);
+  } catch {
+    // Optional 003 columns
+  }
+
+  await recordAdminActivity(
+    `Updated qualifier (${summary.shortStatus} · R${summary.currentRoundNumber})`,
+    'leaderboard',
+    team.name
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Advanced Leaderboard Score & Manual Ranking Override CRUD (Admin)
+// ---------------------------------------------------------------------------
+async function getCurrentActorEmail(): Promise<string> {
+  try {
+    const { data } = await supabase.auth.getUser();
+    return (data.user?.email ?? '').slice(0, 160);
+  } catch {
+    return '';
+  }
+}
+
+async function recordRankingAudit(entry: {
+  teamId: string | null;
+  teamName: string;
+  previousRank: number;
+  newRank: number;
+  changeType: RankingChangeType;
+  reason?: string;
+}): Promise<void> {
+  try {
+    const actorEmail = await getCurrentActorEmail();
+    await supabase.from('ranking_audit_logs').insert({
+      team_id: entry.teamId,
+      team_name: entry.teamName.slice(0, 120),
+      previous_rank: Math.max(0, Math.round(entry.previousRank)),
+      new_rank: Math.max(0, Math.round(entry.newRank)),
+      change_type: entry.changeType,
+      reason: (entry.reason ?? '').trim().slice(0, 240),
+      actor_email: actorEmail,
+    });
+  } catch {
+    // Non-blocking audit insert if 003 table not yet migrated
+  }
+}
+
+export async function updateLeaderboardNumericScoreAdmin(
+  team: Team,
+  numericScore: number,
+  published?: boolean
+): Promise<void> {
+  assertSupabaseConfigured();
+  const cleanScore = sanitizeScore(numericScore, SCHEMA_LIMITS.totalScoreMax);
+  const { data: existing } = await supabase
+    .from('leaderboard')
+    .select('id')
+    .eq('team_id', team.id)
+    .maybeSingle();
+
+  const op = existing
+    ? supabase
+        .from('leaderboard')
+        .update({
+          numeric_score: cleanScore,
+          ...(published !== undefined ? { published } : {}),
+        })
+        .eq('team_id', team.id)
+    : supabase.from('leaderboard').insert({
+        team_id: team.id,
+        innovation_score: 0,
+        architecture_score: 0,
+        execution_score: 0,
+        bonus_points: 0,
+        numeric_score: cleanScore,
+        last_delta: 0,
+        trend: 'steady',
+        published: published ?? team.published,
+      });
+
+  const { error } = await op;
+  if (error) {
+    if (isMissingColumnError(error)) {
+      throw new Error(
+        'Numeric judge scores require running supabase/migrations/003_live_event_upgrade.sql in your Supabase SQL Editor first.'
+      );
+    }
+    throw error;
+  }
+
+  await recordAdminActivity(`Updated numeric score to ${cleanScore}`, 'leaderboard', team.name);
+}
+
+export async function setLeaderboardManualRankAdmin(params: {
+  teamId: string;
+  teamName: string;
+  previousRank: number;
+  newRank: number;
+  changeType: RankingChangeType;
+  reason?: string;
+  published?: boolean;
+  displaced?: {
+    teamId: string;
+    teamName: string;
+    previousRank: number;
+    newRank: number;
+  };
+}): Promise<void> {
+  assertSupabaseConfigured();
+  const targetRank = Math.max(1, Math.min(500, Math.round(params.newRank)));
+  const actorEmail = await getCurrentActorEmail();
+  const nowIso = new Date().toISOString();
+  const cleanReason = (params.reason ?? '').trim().slice(0, 240);
+
+  const { data: existing } = await supabase
+    .from('leaderboard')
+    .select('id')
+    .eq('team_id', params.teamId)
+    .maybeSingle();
+
+  const fields = {
+    manual_rank: targetRank,
+    manual_override: true,
+    override_reason: cleanReason,
+    override_updated_by: actorEmail,
+    override_updated_at: nowIso,
+  };
+
+  const op = existing
+    ? supabase.from('leaderboard').update(fields).eq('team_id', params.teamId)
+    : supabase.from('leaderboard').insert({
+        team_id: params.teamId,
+        innovation_score: 0,
+        architecture_score: 0,
+        execution_score: 0,
+        bonus_points: 0,
+        published: params.published ?? true,
+        ...fields,
+      });
+
+  const { error } = await op;
+  if (error) {
+    if (isMissingColumnError(error)) {
+      throw new Error(
+        'Manual ranking overrides require running supabase/migrations/003_live_event_upgrade.sql in your Supabase SQL Editor first.'
+      );
+    }
+    throw error;
+  }
+
+  await recordRankingAudit({
+    teamId: params.teamId,
+    teamName: params.teamName,
+    previousRank: params.previousRank,
+    newRank: targetRank,
+    changeType: params.changeType,
+    reason: cleanReason,
+  });
+
+  if (params.displaced) {
+    const dRank = Math.max(1, Math.min(500, Math.round(params.displaced.newRank)));
+    await supabase
+      .from('leaderboard')
+      .update({
+        manual_rank: dRank,
+        manual_override: true,
+        override_updated_by: actorEmail,
+        override_updated_at: nowIso,
+      })
+      .eq('team_id', params.displaced.teamId);
+
+    await recordRankingAudit({
+      teamId: params.displaced.teamId,
+      teamName: params.displaced.teamName,
+      previousRank: params.displaced.previousRank,
+      newRank: dRank,
+      changeType: params.changeType === 'move_up' ? 'move_down' : 'move_up',
+      reason: `Swapped with ${params.teamName}`,
+    });
+  }
+
+  await recordAdminActivity(
+    `Manual rank #${params.previousRank} -> #${targetRank}`,
+    'leaderboard',
+    params.teamName
+  );
+}
+
+export async function clearLeaderboardManualRankAdmin(
+  teamId: string,
+  teamName: string,
+  previousRank: number
+): Promise<void> {
+  assertSupabaseConfigured();
+  const { error } = await supabase
+    .from('leaderboard')
+    .update({
+      manual_rank: null,
+      manual_override: false,
+      override_reason: '',
+      override_updated_at: null,
+    })
+    .eq('team_id', teamId);
+  if (error) throw error;
+
+  await recordRankingAudit({
+    teamId,
+    teamName,
+    previousRank,
+    newRank: 0,
+    changeType: 'clear_override',
+    reason: 'Returned to automatic ranking',
+  });
+  await recordAdminActivity('Cleared manual rank override', 'leaderboard', teamName);
+}
+
+export async function clearAllManualOverridesAdmin(activeOverrideCount: number): Promise<void> {
+  assertSupabaseConfigured();
+  const { error } = await supabase
+    .from('leaderboard')
+    .update({
+      manual_rank: null,
+      manual_override: false,
+      override_reason: '',
+      override_updated_at: null,
+    })
+    .eq('manual_override', true);
+  if (error) throw error;
+
+  await recordRankingAudit({
+    teamId: null,
+    teamName: 'All Pinned Teams',
+    previousRank: activeOverrideCount,
+    newRank: 0,
+    changeType: 'clear_all',
+    reason: 'Reset all manual ranking overrides to automatic scoring',
+  });
+  await recordAdminActivity(
+    `Reset ${activeOverrideCount} manual rank override(s)`,
+    'leaderboard',
+    'Automatic Rankings'
+  );
+}
+
+export async function fetchRankingAuditLogsAdmin(maxItems = 30): Promise<RankingAuditLog[]> {
+  assertSupabaseConfigured();
+  const { data, error } = await supabase
+    .from('ranking_audit_logs')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(maxItems);
+
+  if (error) {
+    if (isSchemaMissingError(error)) return [];
+    throw error;
+  }
+
+  return (data ?? []).map((row) => ({
+    id: String(row.id ?? ''),
+    teamId: row.team_id ? String(row.team_id) : null,
+    teamName: String(row.team_name ?? ''),
+    previousRank: Number(row.previous_rank ?? 0),
+    newRank: Number(row.new_rank ?? 0),
+    changeType: (row.change_type as RankingChangeType) ?? 'manual_override',
+    reason: String(row.reason ?? ''),
+    actorEmail: String(row.actor_email ?? ''),
+    createdAt: toDate(row.created_at),
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Multi-Round Competition Management & History (Admin)
+// ---------------------------------------------------------------------------
+export async function fetchAllCompetitionRoundsAdmin(): Promise<{
+  rounds: CompetitionRound[];
+  tableReady: boolean;
+}> {
+  assertSupabaseConfigured();
+  const { data, error } = await supabase
+    .from('competition_rounds')
+    .select('*')
+    .order('round_number', { ascending: true })
+    .limit(20);
+  if (error) {
+    if (isSchemaMissingError(error)) {
+      return { rounds: DEFAULT_COMPETITION_ROUNDS, tableReady: false };
+    }
+    throw error;
+  }
+  return {
+    rounds: (data ?? []).map((row) => mapCompetitionRoundRow(row as Record<string, unknown>)),
+    tableReady: true,
+  };
+}
+
+export async function createCompetitionRoundAdmin(input: {
+  roundNumber: number;
+  name: string;
+  dayLabel: string;
+  description: string;
+  status: CompetitionRoundState;
+  isFinale: boolean;
+}): Promise<string> {
+  assertSupabaseConfigured();
+  const { data, error } = await supabase
+    .from('competition_rounds')
+    .insert({
+      round_number: Math.max(1, Math.min(20, Math.round(input.roundNumber))),
+      name: input.name.trim().slice(0, 100),
+      day_label: input.dayLabel.trim().slice(0, 40) || 'Day 1',
+      description: input.description.trim().slice(0, 400),
+      status: input.status,
+      is_finale: Boolean(input.isFinale),
+    })
+    .select('id')
+    .single();
+  if (error) throw error;
+  await recordAdminActivity(
+    `Created Round ${input.roundNumber}`,
+    'round',
+    input.name.trim()
+  );
+  return String(data.id);
+}
+
+export async function updateCompetitionRoundAdmin(
+  id: string,
+  input: {
+    roundNumber: number;
+    name: string;
+    dayLabel: string;
+    description: string;
+    status: CompetitionRoundState;
+    isFinale: boolean;
+  }
+): Promise<void> {
+  assertSupabaseConfigured();
+  const { error } = await supabase
+    .from('competition_rounds')
+    .update({
+      round_number: Math.max(1, Math.min(20, Math.round(input.roundNumber))),
+      name: input.name.trim().slice(0, 100),
+      day_label: input.dayLabel.trim().slice(0, 40) || 'Day 1',
+      description: input.description.trim().slice(0, 400),
+      status: input.status,
+      is_finale: Boolean(input.isFinale),
+    })
+    .eq('id', id);
+  if (error) throw error;
+  await recordAdminActivity(
+    `Updated Round ${input.roundNumber} (${input.status})`,
+    'round',
+    input.name.trim()
+  );
+}
+
+export async function deleteCompetitionRoundAdmin(
+  id: string,
+  label: string
+): Promise<void> {
+  assertSupabaseConfigured();
+  const { error } = await supabase.from('competition_rounds').delete().eq('id', id);
+  if (error) throw error;
+  await recordAdminActivity('Deleted round', 'round', label);
+}
+
+export async function updateTeamRoundProgressAdmin(params: {
+  team: Team;
+  round: CompetitionRound;
+  allRounds: CompetitionRound[];
+  existingProgress: TeamRoundProgress[];
+  newStatus: RoundStatus;
+  newScore: number;
+  note?: string;
+}): Promise<void> {
+  assertSupabaseConfigured();
+  const cleanScore = sanitizeScore(params.newScore, 1000);
+  const prevRow = params.existingProgress.find(
+    (p) => p.teamId === params.team.id && p.roundId === params.round.id
+  );
+  const previousStatus = prevRow?.status ?? 'pending';
+  const previousScore = prevRow?.score ?? 0;
+
+  const { error } = await supabase.from('team_round_progress').upsert(
     {
-      team_id: team.id,
-      innovation_score: r1,
-      architecture_score: r2,
-      execution_score: r3,
-      bonus_points: 0,
-      last_delta: delta,
-      trend,
-      published: rounds.published ?? team.published,
+      team_id: params.team.id,
+      round_id: params.round.id,
+      status: params.newStatus,
+      score: cleanScore,
     },
-    { onConflict: 'team_id' }
+    { onConflict: 'team_id,round_id' }
   );
 
-  if (error) throw error;
-  const summary = computeQualifierSummary(rounds);
-  await recordAdminActivity(`Updated qualifier (${summary.shortStatus})`, 'leaderboard', team.name);
+  if (error) {
+    if (isSchemaMissingError(error)) {
+      throw new Error(
+        'Multi-round tracking requires running supabase/migrations/003_live_event_upgrade.sql in your Supabase SQL Editor first.'
+      );
+    }
+    throw error;
+  }
+
+  // Record immutable competition history
+  const actorEmail = await getCurrentActorEmail();
+  try {
+    await supabase.from('team_round_history').insert({
+      team_id: params.team.id,
+      round_id: params.round.id,
+      round_number: params.round.roundNumber,
+      round_name: params.round.name.slice(0, 100),
+      previous_status: previousStatus,
+      new_status: params.newStatus,
+      previous_score: previousScore,
+      new_score: cleanScore,
+      note: (params.note ?? '').trim().slice(0, 240),
+      actor_email: actorEmail,
+    });
+  } catch {
+    // Non-blocking history log
+  }
+
+  // Sync legacy leaderboard 3-round columns + numeric sum WITHOUT overwriting manual_override
+  const updatedMap = new Map<string, { status: RoundStatus; score: number }>();
+  for (const p of params.existingProgress) {
+    if (p.teamId === params.team.id) {
+      updatedMap.set(p.roundId, { status: p.status, score: p.score });
+    }
+  }
+  updatedMap.set(params.round.id, { status: params.newStatus, score: cleanScore });
+
+  const ordered = [...params.allRounds].sort((a, b) => a.roundNumber - b.roundNumber);
+  const statusFor = (num: number): RoundStatus => {
+    const r = ordered.find((x) => x.roundNumber === num);
+    return r ? (updatedMap.get(r.id)?.status ?? 'pending') : 'pending';
+  };
+
+  let totalNumeric = 0;
+  let currentRoundNum = ordered[0]?.roundNumber ?? 1;
+  let liveCompStatus: CompetitionStatus = 'in_progress';
+
+  for (const r of ordered) {
+    const item = updatedMap.get(r.id);
+    if (!item) continue;
+    totalNumeric += item.score;
+    if (item.status === 'finalist') {
+      currentRoundNum = r.roundNumber;
+      liveCompStatus = 'finalist';
+    } else if (item.status === 'eliminated' && liveCompStatus !== 'finalist') {
+      currentRoundNum = r.roundNumber;
+      liveCompStatus = 'eliminated';
+    } else if (item.status === 'in_progress' && liveCompStatus !== 'finalist') {
+      currentRoundNum = r.roundNumber;
+      liveCompStatus = 'in_progress';
+    } else if (item.status === 'qualified' && liveCompStatus !== 'finalist') {
+      const nextR = ordered.find((x) => x.roundNumber > r.roundNumber);
+      currentRoundNum = nextR ? nextR.roundNumber : r.roundNumber;
+      liveCompStatus = r.isFinale ? 'finalist' : 'qualified';
+    }
+  }
+
+  const r1 = encodeRoundStatus(statusFor(1));
+  const r2 = encodeRoundStatus(statusFor(2));
+  const r3 = encodeRoundStatus(statusFor(3));
+
+  const { data: existingLb } = await supabase
+    .from('leaderboard')
+    .select('id, numeric_score')
+    .eq('team_id', params.team.id)
+    .maybeSingle();
+
+  const lbUpdate: Record<string, unknown> = {
+    innovation_score: r1,
+    architecture_score: r2,
+    execution_score: r3,
+    published: params.team.published,
+  };
+  if (totalNumeric > 0) {
+    lbUpdate.numeric_score = Math.round(totalNumeric * 100) / 100;
+  }
+
+  if (existingLb) {
+    await supabase.from('leaderboard').update(lbUpdate).eq('team_id', params.team.id);
+  } else {
+    await supabase.from('leaderboard').insert({
+      team_id: params.team.id,
+      bonus_points: 0,
+      last_delta: 0,
+      trend: 'steady',
+      ...lbUpdate,
+    });
+  }
+
+  await supabase
+    .from('teams')
+    .update({
+      current_round: currentRoundNum,
+      competition_status: liveCompStatus,
+    })
+    .eq('id', params.team.id);
+
+  await recordAdminActivity(
+    `R${params.round.roundNumber} marked ${params.newStatus}`,
+    'round',
+    params.team.name
+  );
+}
+
+export async function advanceTeamToNextRoundAdmin(params: {
+  team: Team;
+  fromRound: CompetitionRound;
+  nextRound: CompetitionRound | null;
+  allRounds: CompetitionRound[];
+  existingProgress: TeamRoundProgress[];
+}): Promise<void> {
+  const currentRow = params.existingProgress.find(
+    (p) => p.teamId === params.team.id && p.roundId === params.fromRound.id
+  );
+  const currentScore = currentRow?.score ?? 0;
+
+  if (!params.nextRound) {
+    await updateTeamRoundProgressAdmin({
+      team: params.team,
+      round: params.fromRound,
+      allRounds: params.allRounds,
+      existingProgress: params.existingProgress,
+      newStatus: 'finalist',
+      newScore: currentScore,
+      note: 'Promoted to Finalist status',
+    });
+    return;
+  }
+
+  // 1. Mark current round as qualified
+  await updateTeamRoundProgressAdmin({
+    team: params.team,
+    round: params.fromRound,
+    allRounds: params.allRounds,
+    existingProgress: params.existingProgress,
+    newStatus: 'qualified',
+    newScore: currentScore,
+    note: `Qualified to Round ${params.nextRound.roundNumber} (${params.nextRound.name})`,
+  });
+
+  // 2. Place team into next round as finalist (if finale) or in_progress
+  const nextExisting = params.existingProgress.find(
+    (p) => p.teamId === params.team.id && p.roundId === params.nextRound!.id
+  );
+  const refreshedProgress: TeamRoundProgress[] = [
+    ...params.existingProgress.filter(
+      (p) => !(p.teamId === params.team.id && p.roundId === params.fromRound.id)
+    ),
+    {
+      id: currentRow?.id ?? 'tmp',
+      teamId: params.team.id,
+      roundId: params.fromRound.id,
+      status: 'qualified',
+      score: currentScore,
+    },
+  ];
+
+  await updateTeamRoundProgressAdmin({
+    team: params.team,
+    round: params.nextRound,
+    allRounds: params.allRounds,
+    existingProgress: refreshedProgress,
+    newStatus: params.nextRound.isFinale ? 'finalist' : 'in_progress',
+    newScore: nextExisting?.score ?? 0,
+    note: `Advanced from Round ${params.fromRound.roundNumber} (${params.fromRound.name})`,
+  });
+}
+
+export async function fetchTeamRoundHistoryAdmin(
+  teamId?: string,
+  maxItems = 40
+): Promise<TeamRoundHistoryEntry[]> {
+  assertSupabaseConfigured();
+  let query = supabase
+    .from('team_round_history')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(maxItems);
+
+  if (teamId) {
+    query = query.eq('team_id', teamId);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    if (isSchemaMissingError(error)) return [];
+    throw error;
+  }
+
+  return (data ?? []).map((row) => ({
+    id: String(row.id ?? ''),
+    teamId: String(row.team_id ?? ''),
+    roundId: row.round_id ? String(row.round_id) : null,
+    roundNumber: Number(row.round_number ?? 1),
+    roundName: String(row.round_name ?? ''),
+    previousStatus: String(row.previous_status ?? 'pending'),
+    newStatus: String(row.new_status ?? 'pending'),
+    previousScore: Number(row.previous_score ?? 0),
+    newScore: Number(row.new_score ?? 0),
+    note: String(row.note ?? ''),
+    actorEmail: String(row.actor_email ?? ''),
+    createdAt: toDate(row.created_at),
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -956,14 +1945,34 @@ export async function updateSuggestionAdmin(
   adminNotes: string
 ): Promise<void> {
   assertSupabaseConfigured();
+  const cleanNotes = adminNotes.trim().slice(0, SCHEMA_LIMITS.adminNotesMax);
   const { error } = await supabase
     .from('suggestions')
     .update({
       status,
-      admin_notes: adminNotes.trim().slice(0, SCHEMA_LIMITS.adminNotesMax),
+      admin_notes: cleanNotes,
     })
     .eq('id', id);
-  if (error) throw error;
+
+  if (error) {
+    if (error.code === '23514') {
+      if (status === 'pending') {
+        const { error: retryErr } = await supabase
+          .from('suggestions')
+          .update({ status: 'new', admin_notes: cleanNotes })
+          .eq('id', id);
+        if (retryErr) throw retryErr;
+        await recordAdminActivity('Marked suggestion pending', 'suggestion', id.slice(0, 8));
+        return;
+      }
+      if (status === 'implemented') {
+        throw new Error(
+          'Marking suggestions as Implemented requires running supabase/migrations/003_live_event_upgrade.sql in your Supabase SQL Editor first.'
+        );
+      }
+    }
+    throw error;
+  }
   await recordAdminActivity(`Marked suggestion ${status}`, 'suggestion', id.slice(0, 8));
 }
 
@@ -1283,6 +2292,164 @@ export async function revokeAdminAccess(uid: string, email: string): Promise<voi
     .eq('id', uid);
   if (error) throw error;
   await recordAdminActivity('Revoked admin access', 'admin', email);
+}
+
+// ---------------------------------------------------------------------------
+// Strict 3-Account Server-Side Admin Allowlist Verification & Management
+// ---------------------------------------------------------------------------
+export async function verifyServerAdminAccess(): Promise<{
+  isAdmin: boolean;
+  slot: 1 | 2 | 3 | null;
+  displayName: string;
+  source: 'rpc' | 'legacy';
+}> {
+  assertSupabaseConfigured();
+  const { data, error } = await supabase.rpc('verify_admin_access');
+  if (error) {
+    if (isRpcMissingError(error) || isSchemaMissingError(error)) {
+      // Pre-003 compatibility: invoke existing server-side public.is_admin() SQL function if available
+      const { data: legacyBool, error: legacyErr } = await supabase.rpc('is_admin');
+      if (!legacyErr && typeof legacyBool === 'boolean') {
+        return { isAdmin: legacyBool, slot: legacyBool ? 1 : null, displayName: '', source: 'legacy' };
+      }
+      return { isAdmin: false, slot: null, displayName: '', source: 'legacy' };
+    }
+    return { isAdmin: false, slot: null, displayName: '', source: 'rpc' };
+  }
+
+  const obj = (typeof data === 'object' && data !== null ? data : {}) as Record<string, unknown>;
+  const rawSlot = Number(obj.slot);
+  const slot: 1 | 2 | 3 | null = rawSlot === 1 || rawSlot === 2 || rawSlot === 3 ? rawSlot : null;
+
+  return {
+    isAdmin: Boolean(obj.is_admin),
+    slot,
+    displayName: String(obj.display_name ?? ''),
+    source: 'rpc',
+  };
+}
+
+export async function fetchAdminAllowlist(): Promise<{
+  slots: AdminAllowlistSlot[];
+  tableReady: boolean;
+}> {
+  assertSupabaseConfigured();
+  const { data, error } = await supabase
+    .from('admin_allowlist')
+    .select('*')
+    .order('slot', { ascending: true });
+
+  const defaultSlots: AdminAllowlistSlot[] = [
+    {
+      slot: 1,
+      email: BOOTSTRAP_ADMIN_EMAIL,
+      displayName: 'Primary Organizer',
+      isActive: true,
+      addedBy: 'bootstrap',
+    },
+    { slot: 2, email: null, displayName: '', isActive: false, addedBy: 'bootstrap' },
+    { slot: 3, email: null, displayName: '', isActive: false, addedBy: 'bootstrap' },
+  ];
+
+  if (error) {
+    if (isSchemaMissingError(error)) {
+      return { slots: defaultSlots, tableReady: false };
+    }
+    throw error;
+  }
+
+  const bySlot = new Map<number, AdminAllowlistSlot>();
+  for (const row of data ?? []) {
+    const s = Number(row.slot);
+    if (s !== 1 && s !== 2 && s !== 3) continue;
+    bySlot.set(s, {
+      slot: s,
+      email: row.email ? String(row.email) : null,
+      displayName: String(row.display_name ?? ''),
+      isActive: Boolean(row.is_active ?? false),
+      addedBy: String(row.added_by ?? 'system'),
+      updatedAt: toDate(row.updated_at),
+    });
+  }
+
+  return {
+    slots: ([1, 2, 3] as const).map((s) => bySlot.get(s) ?? defaultSlots[s - 1]),
+    tableReady: true,
+  };
+}
+
+export async function saveAdminAllowlistSlot(
+  slot: 1 | 2 | 3,
+  email: string,
+  displayName: string
+): Promise<void> {
+  assertSupabaseConfigured();
+  if (slot !== 1 && slot !== 2 && slot !== 3) {
+    throw new Error('Admin allowlist is strictly capped at 3 slots (1, 2, and 3).');
+  }
+  const normalizedEmail = email.trim().toLowerCase().slice(0, 160);
+  const actorEmail = await getCurrentActorEmail();
+
+  const { error } = await supabase
+    .from('admin_allowlist')
+    .update({
+      email: normalizedEmail,
+      display_name: displayName.trim().slice(0, 100),
+      is_active: true,
+      added_by: actorEmail || 'admin',
+    })
+    .eq('slot', slot);
+
+  if (error) throw error;
+  await recordAdminActivity(`Updated Admin Slot ${slot}`, 'admin', normalizedEmail);
+}
+
+export async function clearAdminAllowlistSlot(slot: 2 | 3, previousEmail: string): Promise<void> {
+  assertSupabaseConfigured();
+  const actorEmail = await getCurrentActorEmail();
+  const { error } = await supabase
+    .from('admin_allowlist')
+    .update({
+      email: null,
+      display_name: '',
+      is_active: false,
+      added_by: actorEmail || 'admin',
+    })
+    .eq('slot', slot);
+
+  if (error) throw error;
+  await recordAdminActivity(
+    `Cleared Admin Slot ${slot}`,
+    'admin',
+    previousEmail || `Slot ${slot}`
+  );
+}
+
+export async function checkUpgradeSchemaStatus(): Promise<UpgradeSchemaStatus> {
+  assertSupabaseConfigured();
+  const probe = async (table: string): Promise<boolean> => {
+    const { error } = await supabase.from(table).select('*', { head: true, count: 'exact' });
+    return !error || !isSchemaMissingError(error);
+  };
+
+  const [adminAllowlist, competitionRounds, teamRoundProgress, rankingAuditLogs, feedback] =
+    await Promise.all([
+      probe('admin_allowlist'),
+      probe('competition_rounds'),
+      probe('team_round_progress'),
+      probe('ranking_audit_logs'),
+      probe('feedback'),
+    ]);
+
+  return {
+    adminAllowlist,
+    competitionRounds,
+    teamRoundProgress,
+    rankingAuditLogs,
+    feedback,
+    allReady:
+      adminAllowlist && competitionRounds && teamRoundProgress && rankingAuditLogs && feedback,
+  };
 }
 
 // ---------------------------------------------------------------------------

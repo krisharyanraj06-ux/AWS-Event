@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import {
-  Archive,
   CheckCircle2,
+  Clock,
   Download,
   Inbox,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ import {
   updateSuggestionAdmin,
 } from '../services/supabaseService';
 import { extractFriendlyErrorMessage } from '../lib/supabase';
+import { normalizeSuggestionStatus } from '../utils/validation';
 import { buildSuggestionsCsv, downloadCsvFile } from '../utils/csv';
 import { formatDisplayDate } from '../utils/countdown';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -30,30 +32,49 @@ interface SuggestionManagerProps {
   onChanged: () => Promise<void>;
 }
 
-const STATUS_STYLE: Record<SuggestionStatus, string> = {
-  new: 'text-[#A855F7]',
-  reviewed: 'text-emerald-400',
-  archived: 'text-slate-400',
+type NormalizedStatus = 'pending' | 'reviewed' | 'implemented' | 'archived';
+
+const STATUS_META: Record<NormalizedStatus, { label: string; colorClass: string }> = {
+  pending: { label: 'Pending', colorClass: 'text-[#A855F7]' },
+  reviewed: { label: 'Reviewed', colorClass: 'text-[#38BDF8]' },
+  implemented: { label: 'Implemented', colorClass: 'text-emerald-400' },
+  archived: { label: 'Archived', colorClass: 'text-slate-400' },
 };
 
 export function SuggestionManager({ suggestions, onChanged }: SuggestionManagerProps) {
   const { showToast } = useToast();
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | SuggestionStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | NormalizedStatus>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [inspecting, setInspecting] = useState<Suggestion | null>(null);
   const [notesDraft, setNotesDraft] = useState('');
-  const [statusDraft, setStatusDraft] = useState<SuggestionStatus>('reviewed');
+  const [statusDraft, setStatusDraft] = useState<NormalizedStatus>('reviewed');
 
   const [deletingItem, setDeletingItem] = useState<Suggestion | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  const counts = useMemo(() => {
+    let pending = 0;
+    let reviewed = 0;
+    let implemented = 0;
+    let archived = 0;
+    for (const s of suggestions) {
+      const norm = normalizeSuggestionStatus(s.status);
+      if (norm === 'reviewed') reviewed += 1;
+      else if (norm === 'implemented') implemented += 1;
+      else if (norm === 'archived') archived += 1;
+      else pending += 1;
+    }
+    return { all: suggestions.length, pending, reviewed, implemented, archived };
+  }, [suggestions]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return suggestions.filter((item) => {
-      if (statusFilter !== 'all' && item.status !== statusFilter) return false;
+      const norm = normalizeSuggestionStatus(item.status);
+      if (statusFilter !== 'all' && norm !== statusFilter) return false;
       if (categoryFilter !== 'All' && item.category !== categoryFilter) return false;
       if (!q) return true;
       return (
@@ -70,7 +91,8 @@ export function SuggestionManager({ suggestions, onChanged }: SuggestionManagerP
     setBusyId(item.id);
     try {
       await updateSuggestionAdmin(item.id, nextStatus, item.adminNotes);
-      showToast(`Suggestion marked as ${nextStatus}.`, 'success');
+      const label = STATUS_META[normalizeSuggestionStatus(nextStatus)].label;
+      showToast(`Suggestion marked as ${label}.`, 'success');
       await onChanged();
     } catch (err) {
       showToast(extractFriendlyErrorMessage(err, 'Failed to update suggestion.'), 'error');
@@ -82,7 +104,8 @@ export function SuggestionManager({ suggestions, onChanged }: SuggestionManagerP
   const openInspector = (item: Suggestion) => {
     setInspecting(item);
     setNotesDraft(item.adminNotes);
-    setStatusDraft(item.status === 'new' ? 'reviewed' : item.status);
+    const norm = normalizeSuggestionStatus(item.status);
+    setStatusDraft(norm === 'pending' ? 'reviewed' : norm);
   };
 
   const handleSaveInspection = async () => {
@@ -90,7 +113,7 @@ export function SuggestionManager({ suggestions, onChanged }: SuggestionManagerP
     setBusyId(inspecting.id);
     try {
       await updateSuggestionAdmin(inspecting.id, statusDraft, notesDraft);
-      showToast('Suggestion notes and status saved.', 'success');
+      showToast('Suggestion status and internal notes saved.', 'success');
       setInspecting(null);
       await onChanged();
     } catch (err) {
@@ -126,22 +149,22 @@ export function SuggestionManager({ suggestions, onChanged }: SuggestionManagerP
     showToast(`Exported ${filtered.length} suggestion(s) to CSV.`, 'success');
   };
 
-  const counts = useMemo(() => {
-    return {
-      all: suggestions.length,
-      new: suggestions.filter((s) => s.status === 'new').length,
-      reviewed: suggestions.filter((s) => s.status === 'reviewed').length,
-      archived: suggestions.filter((s) => s.status === 'archived').length,
-    };
-  }, [suggestions]);
+  const filterTabs: Array<{ id: 'all' | NormalizedStatus; label: string }> = [
+    { id: 'all', label: `All (${counts.all})` },
+    { id: 'pending', label: `Pending (${counts.pending})` },
+    { id: 'reviewed', label: `Reviewed (${counts.reviewed})` },
+    { id: 'implemented', label: `Implemented (${counts.implemented})` },
+    ...(counts.archived > 0 ? [{ id: 'archived' as const, label: `Archived (${counts.archived})` }] : []),
+  ];
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-white">Suggestion Management</h2>
+          <h2 className="text-xl font-bold text-white">Suggestion Box Management</h2>
           <p className="mt-1 text-sm text-slate-400">
-            Private feedback submitted by participants. Review, annotate, archive, or export to CSV.
+            Private participant submissions stored in Supabase. Track review status as Pending,
+            Reviewed, or Implemented, add internal notes, or export to CSV.
           </p>
         </div>
         <button
@@ -200,16 +223,9 @@ export function SuggestionManager({ suggestions, onChanged }: SuggestionManagerP
           <div
             role="group"
             aria-label="Filter suggestions by status"
-            className="inline-flex rounded-lg border border-white/10 bg-[#0a0a0e] p-1"
+            className="inline-flex flex-wrap rounded-lg border border-white/10 bg-[#0a0a0e] p-1"
           >
-            {(
-              [
-                { id: 'all', label: `All (${counts.all})` },
-                { id: 'new', label: `New (${counts.new})` },
-                { id: 'reviewed', label: `Reviewed (${counts.reviewed})` },
-                { id: 'archived', label: `Archived (${counts.archived})` },
-              ] as const
-            ).map((tab) => (
+            {filterTabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
@@ -234,7 +250,7 @@ export function SuggestionManager({ suggestions, onChanged }: SuggestionManagerP
           title={suggestions.length === 0 ? 'No suggestions received yet' : 'No matching suggestions'}
           description={
             suggestions.length === 0
-              ? 'Feedback submitted via the public Suggestion Box will appear here privately for organizer review.'
+              ? 'Submissions from the public Suggestion Box appear here privately for verified organizers only.'
               : 'Try adjusting your status, category, or search filter.'
           }
         />
@@ -242,12 +258,15 @@ export function SuggestionManager({ suggestions, onChanged }: SuggestionManagerP
         <div className="divide-y divide-white/8 rounded-xl border border-white/8 bg-[#0a0a0e]">
           {filtered.map((item) => {
             const busy = busyId === item.id;
+            const norm = normalizeSuggestionStatus(item.status);
+            const meta = STATUS_META[norm];
+
             return (
               <article key={item.id} className="p-5 sm:p-6 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-400">
-                    <span className={`font-semibold capitalize ${STATUS_STYLE[item.status]}`}>
-                      {item.status}
+                    <span className={`font-semibold ${meta.colorClass}`}>
+                      {meta.label}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="text-slate-200">{item.category}</span>
@@ -260,34 +279,49 @@ export function SuggestionManager({ suggestions, onChanged }: SuggestionManagerP
                       </>
                     )}
                     <span aria-hidden="true">·</span>
-                    <span className="tabular-nums">
+                    <time
+                      dateTime={item.createdAt ? item.createdAt.toISOString() : undefined}
+                      className="font-mono tabular-nums text-slate-400"
+                    >
                       {formatDisplayDate(item.createdAt, true)}
-                    </span>
+                    </time>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {item.status !== 'reviewed' && (
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {norm !== 'pending' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleQuickStatus(item, 'pending')}
+                        aria-label={`Mark suggestion ${item.id} pending`}
+                        className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1 text-xs text-purple-300 hover:bg-purple-500/12 disabled:opacity-50"
+                      >
+                        <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                        Pending
+                      </button>
+                    )}
+                    {norm !== 'reviewed' && (
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => void handleQuickStatus(item, 'reviewed')}
                         aria-label={`Mark suggestion ${item.id} reviewed`}
-                        className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1 text-xs text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1 text-xs text-[#38BDF8] hover:bg-sky-500/10 disabled:opacity-50"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                         Reviewed
                       </button>
                     )}
-                    {item.status !== 'archived' && (
+                    {norm !== 'implemented' && (
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => void handleQuickStatus(item, 'archived')}
-                        aria-label={`Archive suggestion ${item.id}`}
-                        className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1 text-xs text-slate-300 hover:bg-white/8 disabled:opacity-50"
+                        onClick={() => void handleQuickStatus(item, 'implemented')}
+                        aria-label={`Mark suggestion ${item.id} implemented`}
+                        className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1 text-xs text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50"
                       >
-                        <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-                        Archive
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                        Implemented
                       </button>
                     )}
                     <button
@@ -330,7 +364,7 @@ export function SuggestionManager({ suggestions, onChanged }: SuggestionManagerP
         title="Review Suggestion"
         description={
           inspecting
-            ? `${inspecting.category} · ${inspecting.name || 'Anonymous'}`
+            ? `${inspecting.category} · ${inspecting.name || 'Anonymous'} · ${formatDisplayDate(inspecting.createdAt, true)}`
             : undefined
         }
       >
@@ -347,12 +381,15 @@ export function SuggestionManager({ suggestions, onChanged }: SuggestionManagerP
               <select
                 id="sug-admin-status"
                 value={statusDraft}
-                onChange={(e) => setStatusDraft(e.target.value as SuggestionStatus)}
+                onChange={(e) => setStatusDraft(e.target.value as NormalizedStatus)}
                 className="w-full rounded-lg border border-white/12 bg-[#040406] px-3 py-2 text-sm text-white focus:border-[#A855F7] focus:outline-none"
               >
-                <option value="new">New</option>
+                <option value="pending">Pending</option>
                 <option value="reviewed">Reviewed</option>
-                <option value="archived">Archived</option>
+                <option value="implemented">Implemented</option>
+                {normalizeSuggestionStatus(inspecting.status) === 'archived' && (
+                  <option value="archived">Archived (legacy)</option>
+                )}
               </select>
             </div>
 

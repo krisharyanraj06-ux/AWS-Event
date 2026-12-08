@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Award,
   BarChart3,
   Database,
-  Inbox,
-  Layers,
+  Flag,
   RefreshCw,
   Users,
 } from 'lucide-react';
@@ -13,13 +13,17 @@ import { AdminLayout, type AdminSectionId } from '../layouts/AdminLayout';
 import { useEventData } from '../context/EventDataContext';
 import { useToast } from '../context/ToastContext';
 import {
+  checkUpgradeSchemaStatus,
   fetchAllAnnouncementsAdmin,
+  fetchAllCompetitionRoundsAdmin,
   fetchAllFeedbackAdmin,
   fetchAllLeaderboardAdmin,
   fetchAllServicesAdmin,
   fetchAllSuggestionsAdmin,
   fetchAllTeamsAdmin,
   fetchAllWinnersAdmin,
+  fetchPublicTeamRoundProgress,
+  fetchRankingAuditLogsAdmin,
   fetchRecentActivityLogs,
   seedSampleEventDataToSupabase,
 } from '../services/supabaseService';
@@ -27,18 +31,29 @@ import { extractFriendlyErrorMessage } from '../lib/supabase';
 import type {
   ActivityLog,
   Announcement,
+  CompetitionRound,
   EventFeedback,
   LeaderboardEntry,
+  RankingAuditLog,
   ServiceActivity,
   Suggestion,
   Team,
+  TeamRoundProgress,
+  UpgradeSchemaStatus,
   Winner,
 } from '../types';
 import { formatRelativeTime } from '../utils/countdown';
 import { computeFeedbackStats, isEncodedFeedbackMessage } from '../utils/feedback';
-import { formatOrdinal, rankLeaderboard } from '../utils/ranking';
+import {
+  DEFAULT_COMPETITION_ROUNDS,
+  formatOrdinal,
+  formatScore,
+  rankLeaderboard,
+} from '../utils/ranking';
+import { normalizeSuggestionStatus } from '../utils/validation';
 import { EventManager } from './EventManager';
 import { TeamManager } from './TeamManager';
+import { RoundsManager } from './RoundsManager';
 import { LeaderboardManager } from './LeaderboardManager';
 import { WinnerManager } from './WinnerManager';
 import { FeedbackManager } from './FeedbackManager';
@@ -60,26 +75,36 @@ export function AdminDashboardPage() {
   const [seedConfirmOpen, setSeedConfirmOpen] = useState(false);
 
   const [teams, setTeams] = useState<Team[]>([]);
+  const [rounds, setRounds] = useState<CompetitionRound[]>(DEFAULT_COMPETITION_ROUNDS);
+  const [roundsTableReady, setRoundsTableReady] = useState(false);
+  const [roundProgress, setRoundProgress] = useState<TeamRoundProgress[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [rankingAuditLogs, setRankingAuditLogs] = useState<RankingAuditLog[]>([]);
   const [winners, setWinners] = useState<Winner[]>([]);
   const [feedback, setFeedback] = useState<EventFeedback[]>([]);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [services, setServices] = useState<ServiceActivity[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
+  const [schemaStatus, setSchemaStatus] = useState<UpgradeSchemaStatus | null>(null);
 
   const loadAllAdminData = useCallback(async () => {
     setLoading(true);
     try {
-      const [t, lb, w, rawSug, svc, ann, logs] = await Promise.all([
-        fetchAllTeamsAdmin(),
-        fetchAllLeaderboardAdmin(),
-        fetchAllWinnersAdmin(),
-        fetchAllSuggestionsAdmin(),
-        fetchAllServicesAdmin(),
-        fetchAllAnnouncementsAdmin(),
-        fetchRecentActivityLogs(12),
-      ]);
+      const [t, lb, w, rawSug, svc, ann, logs, roundRes, prog, rLogs, upgradeStatus] =
+        await Promise.all([
+          fetchAllTeamsAdmin(),
+          fetchAllLeaderboardAdmin(),
+          fetchAllWinnersAdmin(),
+          fetchAllSuggestionsAdmin(),
+          fetchAllServicesAdmin(),
+          fetchAllAnnouncementsAdmin(),
+          fetchRecentActivityLogs(15),
+          fetchAllCompetitionRoundsAdmin(),
+          fetchPublicTeamRoundProgress(),
+          fetchRankingAuditLogsAdmin(30),
+          checkUpgradeSchemaStatus(),
+        ]);
       const fb = await fetchAllFeedbackAdmin(rawSug);
       const regularSuggestions = rawSug.filter((s) => !isEncodedFeedbackMessage(s.message));
 
@@ -91,6 +116,11 @@ export function AdminDashboardPage() {
       setServices(svc);
       setAnnouncements(ann);
       setActivityLogs(logs);
+      setRounds(roundRes.rounds.length > 0 ? roundRes.rounds : DEFAULT_COMPETITION_ROUNDS);
+      setRoundsTableReady(roundRes.tableReady);
+      setRoundProgress(prog);
+      setRankingAuditLogs(rLogs);
+      setSchemaStatus(upgradeStatus);
       await refreshStaticPublicData();
     } catch (err) {
       showToast(extractFriendlyErrorMessage(err, 'Failed to load admin records.'), 'error');
@@ -117,13 +147,13 @@ export function AdminDashboardPage() {
     }
   };
 
-  const totalParticipants = useMemo(
-    () => teams.reduce((sum, t) => sum + t.members.length, 0),
+  const pendingTeamsCount = useMemo(
+    () => teams.filter((t) => t.approvalStatus === 'pending').length,
     [teams]
   );
 
   const unreadSuggestionsCount = useMemo(
-    () => suggestions.filter((s) => s.status === 'new').length,
+    () => suggestions.filter((s) => normalizeSuggestionStatus(s.status) === 'pending').length,
     [suggestions]
   );
 
@@ -135,29 +165,51 @@ export function AdminDashboardPage() {
     [winners, eventConfig.winnersPublished]
   );
 
-  const topRanked = useMemo(() => rankLeaderboard(leaderboard).slice(0, 5), [leaderboard]);
+  const topRanked = useMemo(
+    () => rankLeaderboard(leaderboard, { rounds, roundProgress }).slice(0, 5),
+    [leaderboard, rounds, roundProgress]
+  );
+
+  const activeOverridesCount = useMemo(
+    () => leaderboard.filter((e) => e.manualOverride && e.manualRank).length,
+    [leaderboard]
+  );
+
+  const activeRound = useMemo(
+    () => rounds.find((r) => r.status === 'active') ?? rounds[0],
+    [rounds]
+  );
 
   const kpis = [
     {
       label: 'Total Teams',
       value: String(teams.length),
-      sub: `${teams.filter((t) => t.published).length} published`,
-      target: 'teams' as AdminSectionId,
-    },
-    {
-      label: 'Total Participants',
-      value: String(totalParticipants),
-      sub: teams.length > 0 ? `Avg ${(totalParticipants / teams.length).toFixed(1)} / team` : 'Across teams',
-      target: 'teams' as AdminSectionId,
-    },
-    {
-      label: 'Event Feedback',
-      value: String(feedback.length),
       sub:
-        feedbackStats.avgOverall !== null
-          ? `Avg ${feedbackStats.avgOverall.toFixed(1)}/5 · ${unreadFeedbackCount} new`
-          : `${suggestions.length} suggestions logged`,
-      target: 'feedback' as AdminSectionId,
+        pendingTeamsCount > 0
+          ? `${pendingTeamsCount} pending approval`
+          : `${teams.filter((t) => t.published).length} published`,
+      target: 'teams' as AdminSectionId,
+    },
+    {
+      label: 'Active Round',
+      value: activeRound ? `R${activeRound.roundNumber}` : '—',
+      sub: activeRound ? `${activeRound.name} · ${rounds.length} rounds` : 'Configure rounds',
+      target: 'rounds' as AdminSectionId,
+    },
+    {
+      label: 'Pending Suggestions',
+      value: String(unreadSuggestionsCount),
+      sub: `${suggestions.length} total · ${feedback.length} feedback`,
+      target: 'suggestions' as AdminSectionId,
+    },
+    {
+      label: 'Rank Overrides',
+      value: String(activeOverridesCount),
+      sub:
+        activeOverridesCount > 0
+          ? 'Manual pins active'
+          : 'Automatic scoring active',
+      target: 'leaderboard' as AdminSectionId,
     },
     {
       label: 'Published Winners',
@@ -166,15 +218,9 @@ export function AdminDashboardPage() {
       target: 'winners' as AdminSectionId,
     },
     {
-      label: 'Total Activities',
-      value: String(services.length),
-      sub: `${services.filter((s) => s.published).length} published`,
-      target: 'services' as AdminSectionId,
-    },
-    {
       label: 'Event Status',
       value: eventConfig.status.charAt(0).toUpperCase() + eventConfig.status.slice(1),
-      sub: hasLiveDatabaseData ? 'Live database synced' : 'Awaiting initial data',
+      sub: hasLiveDatabaseData ? 'Realtime synced' : 'Awaiting initial data',
       target: 'event' as AdminSectionId,
     },
   ];
@@ -195,10 +241,31 @@ export function AdminDashboardPage() {
     <AdminLayout
       activeSection={activeSection}
       onSelectSection={setActiveSection}
+      pendingTeamsCount={pendingTeamsCount}
       unreadFeedbackCount={unreadFeedbackCount}
       unreadSuggestionsCount={unreadSuggestionsCount}
       headerAction={headerAction}
     >
+      {schemaStatus && !schemaStatus.allReady && (
+        <div
+          role="status"
+          className="mb-6 flex items-start gap-2.5 rounded-xl border border-purple-500/35 bg-purple-500/10 px-4 py-3 text-xs leading-relaxed text-purple-100"
+        >
+          <AlertTriangle
+            className="h-4 w-4 shrink-0 text-[#A855F7] mt-0.5"
+            aria-hidden="true"
+          />
+          <span>
+            Database upgrade pending: run{' '}
+            <span className="font-mono text-white">
+              supabase/migrations/003_live_event_upgrade.sql
+            </span>{' '}
+            in your Supabase SQL Editor to activate custom rounds, the 3-slot allowlist table,
+            public team registration, manual rank audit logs, and dedicated feedback storage.
+          </span>
+        </div>
+      )}
+
       {activeSection === 'overview' && (
         <div className="space-y-8">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -246,18 +313,18 @@ export function AdminDashboardPage() {
           <div className="grid gap-6 lg:grid-cols-12">
             <div className="lg:col-span-6 rounded-xl border border-white/8 bg-[#0a0a0e] overflow-hidden">
               <div className="flex items-center justify-between border-b border-white/8 px-5 py-4">
-                <h3 className="text-sm font-semibold text-white">Qualifier Leaders</h3>
+                <h3 className="text-sm font-semibold text-white">Live Leaderboard Top 5</h3>
                 <button
                   type="button"
                   onClick={() => setActiveSection('leaderboard')}
                   className="text-xs font-medium text-[#A855F7] hover:text-[#C084FC]"
                 >
-                  Manage qualifiers
+                  Manage rankings
                 </button>
               </div>
               {topRanked.length === 0 ? (
                 <div className="p-8 text-center text-xs text-zinc-400">
-                  No teams tracked in the qualifier table yet.
+                  No teams tracked on the leaderboard yet.
                 </div>
               ) : (
                 <ul className="divide-y divide-white/6 text-sm">
@@ -271,12 +338,21 @@ export function AdminDashboardPage() {
                           {formatOrdinal(entry.rank)}
                         </span>
                         <div className="min-w-0">
-                          <div className="font-medium text-white truncate">{entry.teamName}</div>
+                          <div className="font-medium text-white truncate">
+                            {entry.teamName}
+                            {entry.isManualOverride && (
+                              <span className="ml-1.5 text-[11px] font-normal text-[#A855F7]">
+                                · Pinned
+                              </span>
+                            )}
+                          </div>
                           <div className="text-xs text-zinc-400 truncate">{entry.stageLabel}</div>
                         </div>
                       </div>
                       <span className="font-mono tabular-nums text-xs font-semibold text-white whitespace-nowrap">
-                        {entry.shortStatus}
+                        {entry.effectiveScore > 0
+                          ? `${formatScore(entry.effectiveScore)} pts`
+                          : entry.shortStatus}
                       </span>
                     </li>
                   ))}
@@ -322,27 +398,24 @@ export function AdminDashboardPage() {
           {/* Quick Jump Shortcuts */}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {[
-              { id: 'teams' as AdminSectionId, label: 'Add a Team', icon: Users },
-              { id: 'leaderboard' as AdminSectionId, label: 'Update Qualifiers', icon: BarChart3 },
+              { id: 'teams' as AdminSectionId, label: 'Approve / Add Teams', icon: Users },
+              { id: 'rounds' as AdminSectionId, label: 'Advance Rounds', icon: Flag },
+              { id: 'leaderboard' as AdminSectionId, label: 'Override Rankings', icon: BarChart3 },
               { id: 'winners' as AdminSectionId, label: 'Publish Winners', icon: Award },
-              { id: 'services' as AdminSectionId, label: 'Add Activity', icon: Layers },
-              { id: 'suggestions' as AdminSectionId, label: 'Review Feedback', icon: Inbox },
-            ]
-              .slice(0, 4)
-              .map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setActiveSection(id)}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-white/8 bg-[#0a0a0e] px-4 py-3 text-sm font-medium text-slate-200 hover:border-[#A855F7]/40 hover:text-white transition-colors"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Icon className="h-4 w-4 text-[#A855F7]" aria-hidden="true" />
-                    {label}
-                  </span>
-                  <ArrowRight className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                </button>
-              ))}
+            ].map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveSection(id)}
+                className="flex items-center justify-between gap-3 rounded-lg border border-white/8 bg-[#0a0a0e] px-4 py-3 text-sm font-medium text-slate-200 hover:border-[#A855F7]/40 hover:text-white transition-colors"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Icon className="h-4 w-4 text-[#A855F7]" aria-hidden="true" />
+                  {label}
+                </span>
+                <ArrowRight className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              </button>
+            ))}
           </div>
         </div>
       )}
@@ -355,10 +428,24 @@ export function AdminDashboardPage() {
         <TeamManager teams={teams} onChanged={loadAllAdminData} />
       )}
 
+      {activeSection === 'rounds' && (
+        <RoundsManager
+          teams={teams}
+          entries={leaderboard}
+          rounds={rounds}
+          roundProgress={roundProgress}
+          roundsTableReady={roundsTableReady}
+          onChanged={loadAllAdminData}
+        />
+      )}
+
       {activeSection === 'leaderboard' && (
         <LeaderboardManager
           teams={teams}
           entries={leaderboard}
+          rounds={rounds}
+          roundProgress={roundProgress}
+          rankingAuditLogs={rankingAuditLogs}
           onChanged={loadAllAdminData}
         />
       )}
